@@ -728,7 +728,7 @@ proc msstyles::theme::Settings {ms} {
     }
     # colours for classic Tk widgets (see applyClassic)
     variable colors
-    set colors($::msstyles::stretch::building) [dict create         face $face fg $fg field [expr {$efill ne "" ? $efill : $win}]         fieldfg $etc sel $hl selfg $hlt gray $gray]
+    set colors($::msstyles::stretch::building) [dict create         face $face fg $fg field [expr {$efill ne "" ? $efill : $win}]         fieldfg $etc sel $hl selfg $hlt gray $gray font $font]
     # Vista+: DropDownButtonRight is the button inside the field (its
     # normal frame is empty: only the arrow shows until hot/pressed).
     # A read-only combobox is one big button (ComboBox.Readonly), so its
@@ -916,9 +916,27 @@ proc msstyles::theme::RoClear {w} {
 proc msstyles::theme::applyClassic {{w .}} {
     variable colors
     set theme [ttk::style theme use]
-    if {![info exists colors($theme)]} return
+    if {![info exists colors($theme)]} {
+        # back to TkTextFont in entries that had a theme font
+        option add *TEntry.font TkTextFont 60
+        option add *TCombobox.font TkTextFont 60
+        option add *TSpinbox.font TkTextFont 60
+        option add *TCombobox*Listbox.font TkTextFont 60
+        variable entryFont TkTextFont
+        ApplyEntryFont $w
+        return
+    }
     set c $colors($theme)
     dict with c {}
+    # ttk entries, comboboxes and spinboxes take their text font from the
+    # widget's -font (TkTextFont), not from the style: give them the
+    # theme font like the other widgets (only where -font was not set)
+    if {[info exists font]} {
+        foreach cls {TEntry TCombobox TSpinbox} { option add *$cls.font $font 60 }
+        option add *TCombobox*Listbox.font $font 60
+        variable entryFont $font
+        ApplyEntryFont $w
+    }
     set field_opts [list -background $field -foreground $fieldfg         -selectbackground $sel -selectforeground $selfg         -insertbackground $fieldfg -highlightbackground $face         -highlightcolor $sel -disabledforeground $gray]
     set face_opts [list -background $face -foreground $fg         -highlightbackground $face -activebackground $face         -activeforeground $fg -disabledforeground $gray]
     # option database: priority above widgetDefault, below user settings
@@ -936,6 +954,20 @@ proc msstyles::theme::applyClassic {{w .}} {
         dict set ::msstyles::theme::classicOpts $cls $opts
     }
     ApplyClassicTree $w
+}
+
+proc msstyles::theme::ApplyEntryFont {w} {
+    variable entryFont
+    if {![winfo exists $w]} return
+    set cls [winfo class $w]
+    if {$cls in {TEntry TCombobox TSpinbox}
+            || $cls eq "Listbox" && [string match *.popdown.f.l $w]} {
+        set f [$w cget -font]
+        if {$f eq "TkTextFont" || [string match msstylesFont* $f]} {
+            $w configure -font $entryFont
+        }
+    }
+    foreach ch [winfo children $w] { ApplyEntryFont $ch }
 }
 
 proc msstyles::theme::ApplyClassicTree {w} {
