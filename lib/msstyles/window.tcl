@@ -233,8 +233,19 @@ proc msstyles::window::Redraw {top} {
             set bw [expr {round(($tag eq "close" ? 43 : 26) * $s)}]
             set bht [expr {round(18 * $s)}]
         } else {
+            # XP sizes caption buttons from the caption bar metrics
+            # (SM_CYSIZE - 4, square unless CaptionBarWidth says otherwise)
+            # and stretches the image to that; the image may be smaller
+            # (lunainspaqua's compact schemes: 9x9)
             set bw [image width $f]
             set bht [image height $f]
+            set cbh [msstyles::prop $ms sysmetrics "" "" captionbarheight ""]
+            set cbw [msstyles::prop $ms sysmetrics "" "" captionbarwidth ""]
+            if {[string is integer -strict $cbh] && $cbh > 8} {
+                set bht [expr {max($bht, round(($cbh - 4) * $s))}]
+                set bw [expr {max($bw, [string is integer -strict $cbw] && $cbw > 8
+                    ? round(($cbw - 2) * $s) : $bht)}]
+            }
         }
         set W($top,glyph,$tag) ""
         set gt [msstyles::prop $ms window [Part $ms $name] "" glyphtype ""]
@@ -322,7 +333,8 @@ proc msstyles::window::ButtonSet {top ms tag} {
     set i [ButtonIndex $top $tag]
     set f [Frame $ms $name $i]
     set g $W($top,glyph,$tag)
-    if {$g ne ""} {
+    lassign $W($top,box,$tag) x0 y0 x1 y1
+    if {$g ne "" || $x1 - $x0 != [image width $f] || $y1 - $y0 != [image height $f]} {
         # stretched background, cached per state
         if {![info exists W($top,bimg,$tag,$i)]} {
             lassign $W($top,box,$tag) x0 y0 x1 y1
@@ -331,8 +343,11 @@ proc msstyles::window::ButtonSet {top ms tag} {
             if {$img ne $f} { lappend W($top,imgs) $img }
             set W($top,bimg,$tag,$i) $img
         }
-        lassign $g gimg count layout
-        set gf [msstyles::frame $ms $gimg $count $layout [expr {min($i, $count - 1)}]]
+        set gf ""
+        if {$g ne ""} {
+            lassign $g gimg count layout
+            set gf [msstyles::frame $ms $gimg $count $layout [expr {min($i, $count - 1)}]]
+        }
         $W($top,cap) itemconfigure bg$tag -image $W($top,bimg,$tag,$i)
         $W($top,cap) itemconfigure gl$tag -image $gf
     } else {
