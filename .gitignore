@@ -1,6 +1,3 @@
 shots/
-
-# build output
-bench/*.dll
-bench/out.txt
+bench/
 tools/
