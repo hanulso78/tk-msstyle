@@ -289,7 +289,18 @@ proc msstyles::partimage {ms class part {which imagefile}} {
     if {$which eq "glyphimagefile" || [string match imagefile? $which]} {
         # glyph strips share ImageCount with the background
     }
-    set layout [string tolower [prop $ms $class $part "" imagelayout vertical]]
+    set layout [string tolower [prop $ms $class $part "" imagelayout ""]]
+    if {$layout eq ""} {
+        # not given: vertical, unless the strip only makes sense side by
+        # side (XP status grippers: 36x18 holding two 18x18 frames)
+        set layout vertical
+        set w [image width $img]; set h [image height $img]
+        if {[string is integer -strict $count] && $count > 1
+                && $w % $count == 0 && $w / $count <= 2 * $h && $h <= 2 * ($w / $count)
+                && $w > 3 * ($h / $count)} {
+            set layout horizontal
+        }
+    }
     return [list $img $count $layout]
 }
 

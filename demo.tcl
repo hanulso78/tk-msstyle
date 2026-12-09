@@ -47,6 +47,19 @@ proc demo::Choose {} {
 proc demo::Load {f {scheme ""}} {
     variable ms
     variable file
+    variable loading
+    # a switch already running (its update let this one in): wait for it
+    if {[info exists loading] && $loading} {
+        after 100 [list demo::Load $f $scheme]
+        return
+    }
+    set loading 1
+    try { LoadNow $f $scheme } finally { set loading 0 }
+}
+
+proc demo::LoadNow {f scheme} {
+    variable ms
+    variable file
     . configure -cursor watch
     update idletasks
     set t0 [clock milliseconds]
@@ -126,8 +139,20 @@ foreach f [demo::Known] {
 .mb add cascade -label View -underline 0 -menu [menu .mb.v -tearoff 0]
 .mb.v add checkbutton -label "Stretch (off = ttk tiling)" -variable demo::stretch \
     -command {msstyles::stretch::enable $demo::stretch}
+# a small window-shaped icon, 16 and 32 px
+proc demo::Icon {n} {
+    set i [image create photo -width $n -height $n]
+    set e [expr {$n - 1}]; set t [expr {$n / 4}]
+    $i put #2a5caa -to 0 0 $n $n
+    $i put #3d8ee8 -to 1 1 $e [expr {$t + 1}]
+    $i put #ffffff -to 2 [expr {$t + 1}] [expr {$e - 1}] [expr {$e - 1}]
+    $i put #f4b400 -to [expr {$n / 4}] [expr {$n / 2}] [expr {$n * 3 / 4}] [expr {$n * 3 / 4}]
+    return $i
+}
+set demo::icons [list [demo::Icon 32] [demo::Icon 16]]
+wm iconphoto . -default {*}$demo::icons
 .mb.v add command -label "Themed title bar" -command {
-    msstyles::window::decorate .
+    msstyles::window::decorate . -icon $demo::icons
     .mb.v entryconfigure "Themed title bar" -state disabled
 }
 # themed menu bar instead of the native one (". configure -menu .mb")

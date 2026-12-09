@@ -120,6 +120,7 @@ wish examples/treectrl.tcl
 | `msstyles::stretch::enable BOOL` | Turn real image stretching on or off (on by default). |
 | `msstyles::menubar::create W MENU` | A themed menu bar built from a Tk menu. |
 | `msstyles::window::decorate TOP` | Draw TOP's title bar and frame with the style; returns the client frame. |
+| `msstyles::window::icon TOP ?PHOTO ...?` | Set the title bar icon (like `wm iconphoto`). |
 | `msstyles::window::refresh TOP` | Redraw the title bar (after `wm title`). |
 | `msstyles::dpi` | Screen DPI used to pick images; set `msstyles::dpi` to override. |
 | `msstyles::close MS` | Close a style file. |
@@ -153,10 +154,10 @@ Alt+underlined letter and F10 open the menus.
 ### Title bar and window frame
 
 ```tcl
-set client [msstyles::window::decorate .]
+set client [msstyles::window::decorate . -icon [list $icon16 $icon32]]
 ```
 
-The system title bar and border are replaced with the style's caption, frame and caption buttons. Widgets already in the window move into the returned client frame. Moving, resizing from the edges, maximising (button or double-click), minimising and the taskbar entry are handled by tk-msstyle. This is optional; windows you don't decorate keep the system frame.
+The system title bar and border are replaced with the style's caption, frame and caption buttons. Widgets already in the window move into the returned client frame. Moving, resizing from the edges, maximising (button or double-click), minimising and the taskbar entry are handled by tk-msstyle. Click the icon (or press Alt+Space) for the window menu; Alt+F4 closes. This is optional; windows you don't decorate keep the system frame.
 
 ### High DPI
 

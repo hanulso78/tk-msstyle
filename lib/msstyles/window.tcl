@@ -21,10 +21,13 @@ namespace eval msstyles::window {
         minbutton 15 maxbutton 17 closebutton 18 restorebutton 21}
 }
 
-proc msstyles::window::decorate {top} {
+proc msstyles::window::decorate {top args} {
     variable W
     variable proxies
-    if {[info exists W($top,client)]} { return $W($top,client) }
+    if {[info exists W($top,client)]} {
+        if {[dict exists $args -icon]} { icon $top {*}[dict get $args -icon] }
+        return $W($top,client)
+    }
     set p [expr {$top eq "." ? "" : $top}]
     set client [ttk::frame $p.__msclient]
     canvas $p.__mscap -highlightthickness 0 -borderwidth 0
@@ -33,7 +36,8 @@ proc msstyles::window::decorate {top} {
     canvas $p.__msbottom -highlightthickness 0 -borderwidth 0 -cursor sb_v_double_arrow
     array set W [list $top,client $client $top,cap $p.__mscap $top,left $p.__msleft \
         $top,right $p.__msright $top,bottom $p.__msbottom $top,active 1 \
-        $top,max 0 $top,imgs {} $top,hot "" $top,down "" $top,min 0]
+        $top,max 0 $top,imgs {} $top,hot "" $top,down "" $top,min 0 \
+        $top,icon {} $top,iconimgs {}]
 
     # move what the toplevel already manages into the client frame
     foreach w [pack slaves $top] {
@@ -101,6 +105,12 @@ proc msstyles::window::decorate {top} {
     bind $proxy <Unmap> [list msstyles::window::ProxyUnmap $top]
     wm protocol $proxy WM_DELETE_WINDOW [list msstyles::window::Close $top]
 
+    # system menu: click on the icon or Alt+Space; Alt+F4 closes
+    set W($top,sysmenu) [menu $p.__mssys -tearoff 0]
+    bind $top <Alt-Key-F4> [list msstyles::window::Close $top]
+    bind $top <Alt-Key-space> [list msstyles::window::SysMenu $top]
+    if {[dict exists $args -icon]} { icon $top {*}[dict get $args -icon] }
+
     set geom [wm geometry $top]
     wm withdraw $top
     wm overrideredirect $top 1
@@ -156,6 +166,9 @@ proc msstyles::window::Paint {top ms c name index ww hh} {
     set f [Frame $ms $name $index]
     if {$f eq "" || $ww < 1 || $hh < 1} { return 0 }
     lassign [Margins $ms $name $f] l t r b
+    # a caption taller than its image (large fonts, high DPI) is stretched
+    # evenly: its stretchable rows are often just the keyed-out top edge
+    if {$name eq "caption"} { set t 0; set b 0 }
     set img [msstyles::stretch::Scale9 $f $l $t $r $b $ww $hh]
     if {$img ne $f} { lappend W($top,imgs) $img }
     $c create image 0 0 -anchor nw -image $img -tags bg
@@ -179,15 +192,27 @@ proc msstyles::window::Redraw {top} {
     set idx [expr {$W($top,active) ? 0 : 1}]
     set cap $W($top,cap)
 
-    # sizes: caption height and edge widths come from the images
+    # sizes.  The caption height is the caption bar metric plus the
+    # top border (XP: CaptionBarHeight + 4, Vista+: 29), scaled for DPI;
+    # never less than the image.  Edges come from the images, scaled too
+    # (Vista+ at most 8 px: aerolite's frame images are 17 px wide).
+    set vista [expr {[msstyles::format $ms] ne "xp"}]
+    set s [expr {[msstyles::dpi] / 96.0}]
     set fc [Frame $ms caption 0]
     set ch [expr {$fc eq "" ? 24 : [image height $fc]}]
+    set base 29
+    if {!$vista} {
+        set cbh [msstyles::prop $ms sysmetrics "" "" captionbarheight ""]
+        set base [expr {[string is integer -strict $cbh] && $cbh > 8 ? $cbh + 4 : $ch}]
+    }
+    set ch [expr {max($ch, round($base * $s))}]
+    set cap8 [expr {$vista ? 8 : 1000}]
     set fl [Frame $ms frameleft 0]
-    set lw [expr {$fl eq "" ? 4 : [image width $fl]}]
+    set lw [expr {round(min($cap8, $fl eq "" ? 4 : [image width $fl]) * $s)}]
     set fr [Frame $ms frameright 0]
-    set rw [expr {$fr eq "" ? 4 : [image width $fr]}]
+    set rw [expr {round(min($cap8, $fr eq "" ? 4 : [image width $fr]) * $s)}]
     set fb [Frame $ms framebottom 0]
-    set bh [expr {$fb eq "" ? 4 : [image height $fb]}]
+    set bh [expr {round(min($cap8, $fb eq "" ? 4 : [image height $fb]) * $s)}]
     $cap configure -height $ch
     $W($top,left) configure -width $lw
     $W($top,right) configure -width $rw
@@ -221,8 +246,6 @@ proc msstyles::window::Redraw {top} {
     # Vista+: a small background stretched to the button size plus an
     # image glyph (ImageFile1..7, one per glyph size) centred on it.
     array unset W $top,bimg,*
-    set vista [expr {[msstyles::format $ms] ne "xp"}]
-    set s [expr {[msstyles::dpi] / 96.0}]
     set x [expr {$cw - $rw - 2}]
     set names [list closebutton [expr {$W($top,max) ? "restorebutton" : "maxbutton"}] minbutton]
     foreach name $names tag {close max min} {
@@ -269,8 +292,30 @@ proc msstyles::window::Redraw {top} {
         set fg [msstyles::color [msstyles::prop $ms sysmetrics "" "" $key ""]]
     }
     if {$fg eq ""} { set fg [ttk::style lookup . -foreground] }
-    $cap create text [expr {$lw + 6}] [expr {$ch / 2 + 1}] -anchor w \
-        -text [wm title $top] -fill $fg -font [Font $ms] -tags title
+    set tx [expr {$lw + 6}]
+    unset -nocomplain W($top,box,icon)
+    set icon [IconImage $top [expr {round(16 * $s)}]]
+    if {$icon ne ""} {
+        set ix [expr {$lw + 4}]
+        set iy [expr {max(0, ($ch - [image height $icon]) / 2 + 1)}]
+        $cap create image $ix $iy -anchor nw -image $icon -tags icon
+        set W($top,box,icon) [list $ix $iy [expr {$ix + [image width $icon]}] \
+            [expr {$iy + [image height $icon]}]]
+        set tx [expr {$ix + [image width $icon] + 5}]
+    }
+    # clip a long title before the buttons
+    set font [Font $ms]
+    set room [expr {$x - $tx - 4}]
+    set text [wm title $top]
+    if {[font measure $font $text] > $room} {
+        set n [string length $text]
+        while {$n > 0 && [font measure $font "[string range $text 0 $n-1]...."] > $room} {
+            incr n -1
+        }
+        set text [expr {$n > 0 ? "[string trimright [string range $text 0 $n-1]]..." : ""}]
+    }
+    $cap create text $tx [expr {$ch / 2 + 1}] -anchor w \
+        -text $text -fill $fg -font $font -tags title
 }
 
 proc msstyles::window::Font {ms} {
@@ -278,7 +323,14 @@ proc msstyles::window::Font {ms} {
     set name msstylesCaptionFont
     if {$name ni [font names]} { font create $name }
     if {[regexp {^([^,]+),\s*(\d+)(.*)$} $spec -> fam size rest]} {
-        font configure $name -family [string trim $fam] -size $size \
+        set fam [string trim $fam]
+        # not installed (Capriccio: AvantGarde LT 7): Tk would pick
+        # some tiny substitute; use the system caption font instead
+        if {[string tolower $fam] ni [lmap f [font families] {string tolower $f}]} {
+            set fam [font actual TkCaptionFont -family]
+            set size [expr {max($size, abs([font actual TkCaptionFont -size]))}]
+        }
+        font configure $name -family $fam -size $size \
             -weight [expr {[string match -nocase *bold* $rest] ? "bold" : "normal"}]
     } else {
         font configure $name {*}[font actual TkCaptionFont]
@@ -386,6 +438,11 @@ proc msstyles::window::Hover {top x y} {
 
 proc msstyles::window::Press {top x y X Y} {
     variable W
+    if {[OnIcon $top $x $y]} {
+        set W($top,drag) ""
+        SysMenu $top
+        return
+    }
     set W($top,down) [Hit $top $x $y]
     if {$W($top,down) ne ""} {
         UpdateButtons $top
@@ -422,7 +479,98 @@ proc msstyles::window::Release {top x y} {
 }
 
 proc msstyles::window::DoubleClick {top x y} {
-    if {[Hit $top $x $y] eq ""} { Maximize $top }
+    if {[OnIcon $top $x $y]} {
+        # as in Windows: double-clicking the icon closes the window
+        after idle [list msstyles::window::Close $top]
+    } elseif {[Hit $top $x $y] eq ""} {
+        Maximize $top
+    }
+}
+
+# ---- icon
+
+# Set the icon of decorated window TOP, or with no images return it.
+# Give one or more photos, like "wm iconphoto": the one nearest the
+# caption icon size (16 px at 96 DPI) is drawn in the title bar, and all
+# of them go to the taskbar entry.
+proc msstyles::window::icon {top args} {
+    variable W
+    if {![info exists W($top,cap)]} { error "$top is not decorated" }
+    if {![llength $args]} { return $W($top,icon) }
+    set W($top,icon) $args
+    foreach i $W($top,iconimgs) { catch {image delete $i} }
+    set W($top,iconimgs) {}
+    array unset W $top,iconcache,*
+    catch {wm iconphoto $top {*}$args}
+    catch {wm iconphoto $W($top,proxy) {*}$args}
+    Schedule $top
+}
+
+# The icon at about SIZE px ("" if none): the image nearest in size,
+# shrunk or grown by a whole factor when it is far off
+proc msstyles::window::IconImage {top size} {
+    variable W
+    set best ""
+    foreach i $W($top,icon) {
+        if {$i ni [image names]} continue
+        set d [expr {abs(max([image width $i], [image height $i]) - $size)}]
+        if {$best eq "" || $d < $bd} { set best $i; set bd $d }
+    }
+    if {$best eq ""} { return "" }
+    set n [expr {max([image width $best], [image height $best])}]
+    if {$n * 3 <= $size * 4 && $n * 4 >= $size * 3} { return $best }
+    if {[info exists W($top,iconcache,$size)]} { return $W($top,iconcache,$size) }
+    # scale by z/f, small whole numbers (48 -> 32: zoom 2, subsample 3)
+    set g $n; set h $size
+    while {$h} { lassign [list $h [expr {$g % $h}]] g h }
+    set z [expr {$size / $g}]; set f [expr {$n / $g}]
+    if {$z > 4 || $f > 8} {
+        set z [expr {max(1, int(round(double($size) / $n)))}]
+        set f [expr {max(1, int(round(double($n) / $size)))}]
+    }
+    set out [image create photo]
+    if {$z > 1} {
+        set tmp [image create photo]
+        $tmp copy $best -zoom $z $z
+        $out copy $tmp -subsample $f $f
+        image delete $tmp
+    } else {
+        $out copy $best -subsample $f $f
+    }
+    lappend W($top,iconimgs) $out
+    set W($top,iconcache,$size) $out
+    return $out
+}
+
+proc msstyles::window::OnIcon {top x y} {
+    variable W
+    if {![info exists W($top,box,icon)]} { return 0 }
+    lassign $W($top,box,icon) x0 y0 x1 y1
+    expr {$x >= $x0 - 2 && $x < $x1 + 2 && $y >= $y0 - 2 && $y < $y1 + 2}
+}
+
+# Restore / Minimize / Maximize / Close, below the icon
+proc msstyles::window::SysMenu {top} {
+    variable W
+    set m $W($top,sysmenu)
+    $m delete 0 end
+    $m add command -label Restore -underline 0 \
+        -command [list msstyles::window::Maximize $top] \
+        -state [expr {$W($top,max) ? "normal" : "disabled"}]
+    $m add command -label Minimize -underline 2 \
+        -command [list msstyles::window::Minimize $top]
+    $m add command -label Maximize -underline 1 \
+        -command [list msstyles::window::Maximize $top] \
+        -state [expr {$W($top,max) ? "disabled" : "normal"}]
+    $m add separator
+    $m add command -label Close -underline 0 -accelerator Alt+F4 \
+        -command [list msstyles::window::Close $top]
+    set cap $W($top,cap)
+    set x [winfo rootx $cap]
+    if {[info exists W($top,box,icon)]} {
+        set x [expr {$x + [lindex $W($top,box,icon) 0]}]
+    }
+    tk_popup $m $x [expr {[winfo rooty $cap] + [winfo height $cap]}]
 }
 
 proc msstyles::window::Close {top} {
@@ -568,8 +716,10 @@ proc msstyles::window::Forget {top} {
     if {[info exists W($top,proxy)] && [winfo exists $W($top,proxy)]} {
         destroy $W($top,proxy)
     }
-    if {[info exists W($top,imgs)]} {
-        foreach i $W($top,imgs) { catch {image delete $i} }
+    foreach k {imgs iconimgs} {
+        if {[info exists W($top,$k)]} {
+            foreach i $W($top,$k) { catch {image delete $i} }
+        }
     }
     array unset W $top,*
 }

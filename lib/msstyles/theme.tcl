@@ -378,20 +378,31 @@ proc msstyles::theme::use {name} {
 # is drawn underneath; the covers go away when that is done.  Without Img
 # SCRIPT just runs.
 proc msstyles::theme::freeze {script} {
+    variable frozen
+    variable coverseq
     set covers {}
+    # already frozen (nested, or run from the update below): just run it
+    if {[info exists frozen] && $frozen} {
+        catch {uplevel 1 $script} result options
+        return -options $options $result
+    }
+    set frozen 1
     if {[tk windowingsystem] ne "aqua" && ![catch {package require img::window}]} {
         set tops [list .]
         foreach w [winfo children .] {
             if {[winfo toplevel $w] eq $w} { lappend tops $w }
         }
-        set n 0
         foreach top $tops {
             if {![winfo ismapped $top] || [wm state $top] ne "normal"} continue
             if {[catch {image create photo -format window -data $top} img]} continue
-            set c .__msfreeze[incr n]
+            # unique names: the update below may start another switch
+            set c .__msfreeze[incr coverseq]
             toplevel $c -borderwidth 0 -highlightthickness 0
             wm overrideredirect $c 1
             catch {wm attributes $c -topmost [wm attributes $top -topmost]}
+            # a decorated window keys out its caption corners; the
+            # snapshot holds the key colour, so key it out here as well
+            catch {wm attributes $c -transparentcolor [wm attributes $top -transparentcolor]}
             label $c.l -image $img -borderwidth 0 -highlightthickness 0
             pack $c.l
             wm geometry $c [winfo width $top]x[winfo height $top]+[winfo rootx $top]+[winfo rooty $top]
@@ -401,6 +412,7 @@ proc msstyles::theme::freeze {script} {
         if {[llength $covers]} { update idletasks; update }
     }
     set code [catch {uplevel 1 $script} result options]
+    set frozen 0
     if {[llength $covers]} {
         # draw the new look while it is hidden, then uncover it at once
         update idletasks
