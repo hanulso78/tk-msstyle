@@ -548,6 +548,64 @@ proc msstyles::theme::Font {ms} {
     return $name
 }
 
+# Colours of drop-down and popup menus: Vista+ styles have images for the
+# menu background (MENU part 9) and the hot item (part 14, state 2); XP
+# styles give the Menu / MenuHilight / MenuText system colours.
+proc msstyles::theme::MenuColors {ms face fg hl hlt} {
+    set P [list msstyles::prop $ms]
+    set bg [msstyles::color [{*}$P sysmetrics "" "" menu ""]]
+    set mfg [msstyles::color [{*}$P menu 14 "" textcolor ""]]
+    if {$mfg eq ""} { set mfg [msstyles::color [{*}$P sysmetrics "" "" menutext ""]] }
+    if {$mfg eq ""} { set mfg $fg }
+    set abg [msstyles::color [{*}$P sysmetrics "" "" menuhilight ""]]
+    set afg $hlt
+    if {[set c [MenuPartColor $ms 9 0 $face]] ne ""} { set bg $c }
+    if {$bg eq ""} { set bg $face }
+    if {[set c [MenuPartColor $ms 14 1 $bg]] ne ""} {
+        # Vista+ hot item: a light frame, text keeps its colour
+        set abg $c
+        set afg [msstyles::color [{*}$P menu 14 2 textcolor ""]]
+        if {$afg eq ""} { set afg $mfg }
+    }
+    if {$abg eq ""} { set abg $hl }
+    return [list menubg $bg menufg $mfg menuabg $abg menuafg $afg]
+}
+
+# middle pixel of frame N of a MENU part image, composited onto BG the
+# way Windows does.  Some menu images keep premultiplied colours (every
+# channel <= alpha); those are added to BG * (1 - alpha), not blended.
+proc msstyles::theme::MenuPartColor {ms part n bg} {
+    set pi [msstyles::partimage $ms menu $part]
+    if {$pi eq ""} return
+    lassign $pi img count layout
+    set f [msstyles::frame $ms $img $count $layout [expr {min($n, $count - 1)}]]
+    set w [image width $f]; set h [image height $f]
+    if {$w < 1 || $h < 1} return
+    set x [expr {$w / 2}]; set y [expr {$h / 2}]
+    # alpha from the pixel over black and over white (Tk 8.6 photos
+    # cannot report alpha)
+    set t [image create photo -width 1 -height 1]
+    $t put black; $t copy $f -from $x $y [expr {$x + 1}] [expr {$y + 1}] -compositingrule overlay
+    set over0 [$t get 0 0]
+    $t put white; $t copy $f -from $x $y [expr {$x + 1}] [expr {$y + 1}] -compositingrule overlay
+    set over1 [$t get 0 0]
+    image delete $t
+    set a [expr {255 - ([lindex $over1 0] - [lindex $over0 0])}]
+    if {$a <= 0} return
+    lassign [winfo rgb . $bg] br bgg bb
+    set out {}
+    foreach o $over0 bc [list $br $bgg $bb] {
+        set s [expr {round($o * 255.0 / $a)}]      ;# stored channel
+        lappend out $s [expr {$bc / 257}]
+    }
+    set pre [expr {max([lindex $out 0], [lindex $out 2], [lindex $out 4]) <= $a}]
+    set rgb [lmap {s b} $out {
+        expr {min(255, $pre ? round($s + $b * (255 - $a) / 255.0)
+                            : round(($s * $a + $b * (255 - $a)) / 255.0))}
+    }]
+    return [format #%02x%02x%02x {*}$rgb]
+}
+
 proc msstyles::theme::Settings {ms} {
     set P [list msstyles::prop $ms]
     # XP keeps [SysMetrics] colours in the ini; for Vista+ styles they
@@ -728,7 +786,7 @@ proc msstyles::theme::Settings {ms} {
     }
     # colours for classic Tk widgets (see applyClassic)
     variable colors
-    set colors($::msstyles::stretch::building) [dict create         face $face fg $fg field [expr {$efill ne "" ? $efill : $win}]         fieldfg $etc sel $hl selfg $hlt gray $gray font $font]
+    set colors($::msstyles::stretch::building) [dict create         face $face fg $fg field [expr {$efill ne "" ? $efill : $win}]         fieldfg $etc sel $hl selfg $hlt gray $gray font $font {*}[MenuColors $ms $face $fg $hl $hlt]]
     # Vista+: DropDownButtonRight is the button inside the field (its
     # normal frame is empty: only the arrow shows until hot/pressed).
     # A read-only combobox is one big button (ComboBox.Readonly), so its
@@ -945,7 +1003,7 @@ proc msstyles::theme::applyClassic {{w .}} {
     set field_opts [list -background $field -foreground $fieldfg         -selectbackground $sel -selectforeground $selfg         -insertbackground $fieldfg -highlightbackground $face         -highlightcolor $sel -disabledforeground $gray]
     set face_opts [list -background $face -foreground $fg         -highlightbackground $face -activebackground $face         -activeforeground $fg -disabledforeground $gray]
     # option database: priority above widgetDefault, below user settings
-    foreach {cls opts} [list Listbox $field_opts Text $field_opts             Entry $field_opts Spinbox $field_opts Canvas [list -background $field]             Frame [list -background $face] Toplevel [list -background $face]             Label $face_opts Button $face_opts Checkbutton $face_opts             Radiobutton $face_opts Scale $face_opts Labelframe $face_opts             Menu [list -background $face -foreground $fg -activebackground $sel                       -activeforeground $selfg -disabledforeground $gray]] {
+    foreach {cls opts} [list Listbox $field_opts Text $field_opts             Entry $field_opts Spinbox $field_opts Canvas [list -background $field]             Frame [list -background $face] Toplevel [list -background $face]             Label $face_opts Button $face_opts Checkbutton $face_opts             Radiobutton $face_opts Scale $face_opts Labelframe $face_opts             Menu [list -background $menubg -foreground $menufg -activebackground $menuabg                       -activeforeground $menuafg -disabledforeground $gray -selectcolor $menufg]] {
         foreach {opt val} $opts {
             set name [string range $opt 1 end]
             # option names are camelCase
@@ -953,7 +1011,7 @@ proc msstyles::theme::applyClassic {{w .}} {
                 selectforeground selectForeground insertbackground insertBackground
                 highlightbackground highlightBackground highlightcolor highlightColor
                 disabledforeground disabledForeground activebackground activeBackground
-                activeforeground activeForeground} $name]
+                activeforeground activeForeground selectcolor selectColor} $name]
             option add *$cls.$name $val 60
         }
         dict set ::msstyles::theme::classicOpts $cls $opts
