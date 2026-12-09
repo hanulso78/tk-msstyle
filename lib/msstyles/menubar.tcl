@@ -15,6 +15,10 @@
 
 namespace eval msstyles::menubar {
     variable bars    ;# bar widget -> menu
+    # separator look in the drop-down menus (Windows, with msnine): a list
+    # of colours, one per pixel row, e.g. {#c0c0c0} or {#a0a0a0 #ffffff};
+    # empty = the style's own separator
+    variable separator {}
 }
 
 proc msstyles::menubar::create {w menu} {
@@ -96,7 +100,20 @@ proc msstyles::menubar::Post {b} {
             set border [format #%02x%02x%02x {*}[lmap {x y} [list $r1 $r2 $g1 $g2 $b1 $b2] {
                 expr {int(($x * 0.7 + $y * 0.3) / 257)}
             }]]
-            msnine::menutrack $boxes $bg $border
+            # separators: the style's separator rows (MENU part 15), a
+            # 1 px line in the border colour otherwise; "separator" (a
+            # list of colours, one per pixel row) overrides both
+            variable separator
+            set sep $separator
+            if {$sep eq ""} {
+                set th [ttk::style theme use]
+                if {[info exists ::msstyles::theme::colors($th)]
+                        && [dict exists $::msstyles::theme::colors($th) menusep]} {
+                    set sep [dict get $::msstyles::theme::colors($th) menusep]
+                }
+            }
+            if {$sep eq ""} { set sep [list $border] }
+            msnine::menutrack $boxes $bg $border $sep
         }
         try {
             ttk::menubutton::Popdown $b

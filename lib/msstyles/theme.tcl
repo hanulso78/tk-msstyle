@@ -568,20 +568,43 @@ proc msstyles::theme::MenuColors {ms face fg hl hlt} {
         if {$afg eq ""} { set afg $mfg }
     }
     if {$abg eq ""} { set abg $hl }
-    return [list menubg $bg menufg $mfg menuabg $abg menuafg $afg]
+    return [list menubg $bg menufg $mfg menuabg $abg menuafg $afg menusep [MenuSeparator $ms $bg]]
 }
 
 # middle pixel of frame N of a MENU part image, composited onto BG the
 # way Windows does.  Some menu images keep premultiplied colours (every
 # channel <= alpha); those are added to BG * (1 - alpha), not blended.
 proc msstyles::theme::MenuPartColor {ms part n bg} {
+    set f [MenuFrame $ms $part $n]
+    if {$f eq ""} return
+    PixelOn $f [expr {[image width $f] / 2}] [expr {[image height $f] / 2}] $bg
+}
+
+proc msstyles::theme::MenuFrame {ms part n} {
     set pi [msstyles::partimage $ms menu $part]
     if {$pi eq ""} return
     lassign $pi img count layout
     set f [msstyles::frame $ms $img $count $layout [expr {min($n, $count - 1)}]]
-    set w [image width $f]; set h [image height $f]
-    if {$w < 1 || $h < 1} return
-    set x [expr {$w / 2}]; set y [expr {$h / 2}]
+    if {[image width $f] < 1 || [image height $f] < 1} return
+    return $f
+}
+
+# Rows of the popup separator (MENU part 15) on the menu background,
+# top to bottom, transparent rows left out; for msnine::menutrack.
+proc msstyles::theme::MenuSeparator {ms bg} {
+    set f [MenuFrame $ms 15 0]
+    if {$f eq ""} return
+    set x [expr {[image width $f] / 2}]
+    set rows {}
+    for {set y 0} {$y < [image height $f]} {incr y} {
+        set c [PixelOn $f $x $y $bg]
+        if {$c ne "" && $c ne $bg} { lappend rows $c }
+    }
+    return $rows
+}
+
+# pixel X Y of photo F over the colour BG, as Windows would blend it
+proc msstyles::theme::PixelOn {f x y bg} {
     # alpha from the pixel over black and over white (Tk 8.6 photos
     # cannot report alpha)
     set t [image create photo -width 1 -height 1]

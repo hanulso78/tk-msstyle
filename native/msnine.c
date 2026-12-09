@@ -437,7 +437,10 @@ err:
  *                                         the other bar items; with colours
  *                                         (#rrggbb) the menus' frames are
  *                                         painted in them instead of the
- *                                         system's light 3D frame
+ *                                         system's light 3D frame; with
+ *                                         separatorRows (colours, top to
+ *                                         bottom) separators are drawn as
+ *                                         those rows
  *   msnine::menutrack                     after: index of the box the
  *                                         mouse entered (the menu was then
  *                                         closed), or -1
@@ -448,6 +451,8 @@ static int *menuBoxes = NULL;
 static int menuNBoxes = 0, menuHit = -1;
 static HHOOK frameHook = NULL, printHook = NULL;
 static COLORREF frameBg, frameBorder;
+static COLORREF sepRows[8];
+static int sepN = 0;
 
 /* paint the non-client frame of a popup menu window (class #32768) */
 static void PaintMenuFrame(HWND hwnd, HDC given) {
@@ -483,6 +488,30 @@ static LRESULT CALLBACK FrameHookProc(int code, WPARAM wp, LPARAM lp) {
                     if (c->lParam & PRF_NONCLIENT) PaintMenuFrame(c->hwnd, (HDC) c->wParam);
                 } else {
                     PaintMenuFrame(c->hwnd, NULL);
+                }
+            }
+        } else if (c->message == WM_DRAWITEM && sepN > 0) {
+            /* Tk draws a separator as a fixed 2 px 3D line; draw the
+             * style's separator rows over it instead */
+            DRAWITEMSTRUCT *d = (DRAWITEMSTRUCT *) c->lParam;
+            MENUITEMINFOW mii;
+            if (d && d->CtlType == ODT_MENU) {
+                memset(&mii, 0, sizeof mii);
+                mii.cbSize = sizeof mii;
+                mii.fMask = MIIM_FTYPE;
+                if (GetMenuItemInfoW((HMENU) d->hwndItem, d->itemID, FALSE, &mii)
+                        && (mii.fType & MFT_SEPARATOR)) {
+                    RECT r = d->rcItem;
+                    HBRUSH b = CreateSolidBrush(frameBg);
+                    int i, y = r.top + (r.bottom - r.top - sepN) / 2;
+                    FillRect(d->hDC, &r, b);
+                    DeleteObject(b);
+                    for (i = 0; i < sepN; i++) {
+                        RECT l = { r.left + 2, y + i, r.right - 2, y + i + 1 };
+                        b = CreateSolidBrush(sepRows[i]);
+                        FillRect(d->hDC, &l, b);
+                        DeleteObject(b);
+                    }
                 }
             }
         }
@@ -602,7 +631,7 @@ static int MenuTrackCmd(ClientData cd, Tcl_Interp *interp, int objc, Tcl_Obj *co
         menuHit = -1;
         return TCL_OK;
     }
-    if (objc == 2 || objc == 4) {
+    if (objc == 2 || objc == 4 || objc == 5) {
         Tcl_Size n, i;
         Tcl_Obj **v;
         if (Tcl_ListObjGetElements(interp, objv[1], &n, &v) != TCL_OK) return TCL_ERROR;
@@ -616,7 +645,17 @@ static int MenuTrackCmd(ClientData cd, Tcl_Interp *interp, int objc, Tcl_Obj *co
         if (!menuHook) {
             menuHook = SetWindowsHookEx(WH_MSGFILTER, MenuHookProc, NULL, GetCurrentThreadId());
         }
-        if (objc == 4) {
+        sepN = 0;
+        if (objc == 5) {
+            Tcl_Size ns;
+            Tcl_Obj **sv;
+            if (Tcl_ListObjGetElements(interp, objv[4], &ns, &sv) != TCL_OK) return TCL_ERROR;
+            for (i = 0; i < ns && i < 8; i++) {
+                if (GetColor(interp, sv[i], &sepRows[i]) != TCL_OK) return TCL_ERROR;
+            }
+            sepN = (int) i;
+        }
+        if (objc >= 4) {
             if (GetColor(interp, objv[2], &frameBg) != TCL_OK
                     || GetColor(interp, objv[3], &frameBorder) != TCL_OK) return TCL_ERROR;
             if (!frameHook) {
@@ -630,7 +669,7 @@ static int MenuTrackCmd(ClientData cd, Tcl_Interp *interp, int objc, Tcl_Obj *co
         }
         return TCL_OK;
     }
-    Tcl_WrongNumArgs(interp, 1, objv, "?boxes ?bg border??");
+    Tcl_WrongNumArgs(interp, 1, objv, "?boxes ?bg border ?separatorRows???");
     return TCL_ERROR;
 }
 #endif
