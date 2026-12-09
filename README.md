@@ -32,6 +32,14 @@ tk-msstyle reads a `.msstyles` file — Luna, Royale, Zune, Windows 7, Windows 1
 |---|---|---|
 | ![Luna title bar](docs/screenshots/titlebar_luna.png) | ![Windows 7 title bar](docs/screenshots/titlebar_windows7.png) | ![SH-Dark title bar](docs/screenshots/titlebar_shdark.png) |
 
+### Menus
+
+Drop-down menus in the style's menu colours, frame and separators:
+
+| Luna | Windows 10 | Gray7 |
+|---|---|---|
+| ![Luna menu](docs/screenshots/menu_luna.png) | ![Windows 10 menu](docs/screenshots/menu_windows10.png) | ![Gray7 menu](docs/screenshots/menu_gray7.png) |
+
 ### More styles
 
 | Zune | Windows 10 | Windows 11 |
@@ -150,7 +158,14 @@ menu .m
 pack [msstyles::menubar::create .bar .m] -side top -fill x
 ```
 
-Alt+underlined letter and F10 open the menus.
+Alt+underlined letter and F10 open the menus. On Windows with msnine, moving the mouse onto another item while a menu is open opens that one, as in a native menu bar.
+
+All Tk menus take the style's menu colours: the menu background, hot item and text from Vista+ styles' MENU images, or the Menu / MenuHilight / MenuText colours of XP styles. The drop-down menus of the menu bar are Windows menus, whose frame and separators Windows and Tk draw in fixed light 3D shades; with msnine (see [Native drawing](#native-drawing-msnine)) the frame is painted in the menu colours and separators as the style's separator. Set `msstyles::menubar::separator` to a list of colours, one per pixel row, for a separator of your own:
+
+```tcl
+set msstyles::menubar::separator {#c8c8c8}            ;# 1 px line
+set msstyles::menubar::separator {#a0a0a0 #ffffff}    ;# 2 px etched line
+```
 
 ### Title bar and window frame
 
@@ -210,7 +225,7 @@ To rebuild: `native/build.sh` (MSYS2 mingw64 on Windows, gcc with the libX11/lib
 * Decorated windows don't get Windows' snap layouts or Aero Snap.
 * Parts with no DPI variants in the style (scrollbars, slider thumbs) are drawn at their 96 DPI size.
 * The treeview expand/collapse mark uses Tk's own triangle.
-* Menus that drop down from the themed menu bar are still native Windows menus.
+* Menus that drop down from the themed menu bar are still native Windows menus: without msnine their frame and separators keep the system's light 3D look, and popup menus outside the menu bar always do.
 
 ## Author
 
