@@ -1,0 +1,756 @@
+# theme.tcl -- build a ttk theme from an opened .msstyles.
+#
+#   msstyles::theme::create MS ?-name msstyles? ?-parent default?
+#       -> creates (or recreates) the ttk theme and returns its name
+#   ttk::style theme use msstyles
+#
+# Every image-based element comes from one CLASS.PART of the style:
+#   SizingMargins (l r t b)  -> -border {l t r b}  (ttk tiles the centre;
+#                                 uxtheme "Stretch" is approximated by tiling)
+#   SizingType TrueSize      -> -border 0, -sticky "" (drawn at natural size)
+#   ImageCount/ImageLayout   -> strip cut into frames, frames mapped to
+#                               ttk states with the per-part tables below.
+#   ContentMargins           -> -padding of the element
+#   BorderFill parts         -> generated 3x3 photo (BorderColor/FillColor)
+
+namespace eval msstyles::theme {
+    # ttk state spec -> frame index, first match wins (XP part order)
+    variable maps {
+        pushbutton {disabled 3 pressed 2 active 1 alternate 4 focus 4}
+        checkbox   {{alternate disabled} 11 {alternate pressed} 10
+                    {alternate active} 9 alternate 8
+                    {selected disabled} 7 {selected pressed} 6
+                    {selected active} 5 selected 4
+                    disabled 3 pressed 2 active 1}
+        radiobutton {{selected disabled} 7 {selected pressed} 6
+                     {selected active} 5 selected 4
+                     disabled 3 pressed 2 active 1}
+        thumb      {disabled 3 pressed 2 active 1}
+        track      {disabled 3 pressed 2 active 1}
+        tab        {disabled 3 selected 2 active 1}
+        header     {pressed 2 active 1}
+        combo      {disabled 3 pressed 2 active 1}
+        field      {disabled 3 focus 2 active 1}
+        readonly   {{readonly disabled} 3 {readonly pressed} 2 {readonly active} 1}
+        trackthumb {disabled 4 pressed 2 active 1 focus 3}
+        toolbutton {disabled 3 {selected active} 5 selected 4 pressed 2 active 1}
+    }
+}
+
+# Frames + state map -> ttk image spec
+proc msstyles::theme::Spec {ms img count layout mapname {base 0}} {
+    variable maps
+    set spec [list [msstyles::frame $ms $img $count $layout $base]]
+    if {$mapname ne ""} {
+        foreach {state idx} [dict get $maps $mapname] {
+            if {$base + $idx < $count} {
+                lappend spec $state \
+                    [msstyles::frame $ms $img $count $layout [expr {$base + $idx}]]
+            }
+        }
+    }
+    return $spec
+}
+
+# Margins "l, r, t, b" -> ttk {l t r b}, clipped to the frame size
+proc msstyles::theme::Border {value fw fh} {
+    lassign [concat [msstyles::ints $value] 0 0 0 0] l r t b
+    if {$l + $r >= $fw} { set l [expr {($fw-1)/2}]; set r $l }
+    if {$t + $b >= $fh} { set t [expr {($fh-1)/2}]; set b $t }
+    return [list $l $t $r $b]
+}
+
+# Create element ELEM from CLASS.PART.  Returns 1 on success.
+#   -map NAME  state table   -base N  first frame   -which imagefile key
+#   -sticky S  -padding P   -truesize 0/1 (override)  -count N
+proc msstyles::theme::Element {ms elem class part args} {
+    set o [dict merge {-map "" -base 0 -which imagefile -sticky nsew
+                       -padding "" -truesize "" -count "" -maxheight ""
+                       -width "" -height "" -extra "" -natural 1 -prescale ""} $args]
+    set pi [msstyles::partimage $ms $class $part [dict get $o -which]]
+    if {$pi eq "" && [dict get $o -which] eq "imagefile"} {
+        set pi [msstyles::partimage $ms $class $part imagefile1]
+    }
+    if {$pi eq ""} { return 0 }
+    lassign $pi img count layout
+    if {[dict get $o -count] ne ""} { set count [dict get $o -count] }
+    set spec [Spec $ms $img $count $layout [dict get $o -map] [dict get $o -base]]
+    # -extra: more state/image pairs (from another part) tried first
+    if {[dict get $o -extra] ne ""} {
+        set spec [concat [lrange $spec 0 0] [dict get $o -extra] [lrange $spec 1 end]]
+    }
+    set f0 [lindex $spec 0]
+    set fw [image width $f0]; set fh [image height $f0]
+    set mh [dict get $o -maxheight]
+    if {$mh ne "" && $fh > $mh} {
+        # ttk's -height is only a minimum, so shrink the frames themselves:
+        # keep the top and bottom sizing margins, drop rows in between
+        lassign [Border [msstyles::prop $ms $class $part "" sizingmargins] $fw $fh] l t r b
+        set spec [lmap x $spec {
+            if {$x in [image names]} { Shrink $x $mh $t $b } else { set x }
+        }]
+        set fh $mh
+    }
+    set stype [string tolower [msstyles::prop $ms $class $part "" sizingtype stretch]]
+    set truesize [dict get $o -truesize]
+    if {$truesize eq ""} { set truesize [expr {$stype eq "truesize"}] }
+    set opts {}
+    if {$truesize} {
+        lappend opts -sticky [expr {[dict get $o -sticky] eq "nsew" ? "" : [dict get $o -sticky]}]
+    } else {
+        set border [Border [msstyles::prop $ms $class $part "" sizingmargins] $fw $fh]
+        # -prescale {H NATURAL}: the element is always drawn about H high
+        # (notebook tabs: height comes from the font), so really stretch
+        # the frames to H instead of tiling a non-uniform centre band
+        if {[dict get $o -prescale] ne "" && $stype ne "tile"} {
+            lassign [dict get $o -prescale] ph pnat
+            lassign $border bl bt br bb
+            if {$ph > $fh && $fh > $bt + $bb} {
+                set spec [lmap x $spec {
+                    if {$x in [image names]} {
+                        msstyles::stretch::Scale9 $x $bl $bt $br $bb $fw $ph
+                    } else { set x }
+                }]
+                set fh $ph
+            }
+        }
+        # only along axes the element is stretched on: a non-stretched
+        # axis is drawn at the real image size
+        set st [dict get $o -sticky]
+        set ex [expr {[string match *e* $st] && [string match *w* $st]}]
+        set ey [expr {[string match *n* $st] && [string match *s* $st]}]
+        set origSpec $spec
+        set spec [lmap x $spec {
+            if {$x in [image names]} { Expand $x {*}$border 48 $ex $ey } else { set x }
+        }]
+        lappend opts -border $border -sticky [dict get $o -sticky]
+        # keep the natural size of the original frame (-width/-height
+        # replace the image size in ttkImage.c, 8.6 and 9.0)
+        set minw $fw
+        if {[dict get $o -width] ne ""} {
+            set minw [expr {max($fw, [dict get $o -width])}]
+            dict set o -width ""
+        }
+        if {![dict get $o -natural]} {
+            # height comes from the content (text fields), not the
+            # bitmap; the width (e.g. the combobox button) stays
+            lassign $border bl bt br bb
+            set fh [expr {$bt + $bb + 1}]
+        }
+        if {[dict get $o -prescale] ne ""} {
+            set fh [expr {min($fh, [lindex [dict get $o -prescale] 1])}]
+        }
+        if {[dict get $o -height] ne ""} {
+            set fh [expr {max($fh, [dict get $o -height])}]
+            dict set o -height ""
+        }
+        lappend opts -width $minw -height $fh
+    }
+    set pad [dict get $o -padding]
+    if {$pad eq ""} {
+        set cm [msstyles::prop $ms $class $part "" contentmargins ""]
+        if {$cm ne "" && !$truesize} {
+            lassign [concat [msstyles::ints $cm] 0 0 0 0] l r t b
+            set pad [list $l $t $r $b]
+        }
+    }
+    if {$pad ne ""} { lappend opts -padding $pad }
+    # -width is a minimum (e.g. a narrow Vista combobox button must still
+    # leave room for its glyph)
+    if {[dict get $o -width] ne ""} { lappend opts -width [dict get $o -width] }
+    ttk::style element create $elem image $spec {*}$opts
+    # remember the unexpanded frames: msstyles::stretch builds exact-size
+    # (really stretched) copies per widget size from them
+    if {!$truesize && $stype ne "tile"} {
+        msstyles::stretch::Register $elem [dict create spec $origSpec \
+            border $border opts $opts width $minw height $fh]
+    }
+    return 1
+}
+
+# ttk tiles the centre of an image element.  With a 1-5 px centre that
+# means thousands of draw calls per widget, which is very slow on Windows
+# (each photo draw with alpha is a separate blend).  Pre-tile the centre
+# to at least MIN px; the look is identical, the draw count drops.
+proc msstyles::theme::Expand {img l t r b {min 48} {ex 1} {ey 1}} {
+    set w [image width $img]
+    set h [image height $img]
+    set cw [expr {$w - $l - $r}]
+    set ch [expr {$h - $t - $b}]
+    set kx [expr {($ex && $cw > 0 && $cw < $min) ? ($min + $cw - 1) / $cw : 1}]
+    set ky [expr {($ey && $ch > 0 && $ch < $min) ? ($min + $ch - 1) / $ch : 1}]
+    if {$kx == 1 && $ky == 1} { return $img }
+    # horizontal pass
+    set W [expr {$l + $cw*$kx + $r}]
+    set a [image create photo -width $W -height $h]
+    if {$l} { $a copy $img -from 0 0 $l $h -to 0 0 -compositingrule set }
+    $a copy $img -from $l 0 [expr {$l+$cw}] $h -to $l 0 [expr {$l+$cw*$kx}] $h \
+        -compositingrule set
+    if {$r} {
+        $a copy $img -from [expr {$w-$r}] 0 $w $h -to [expr {$W-$r}] 0 -compositingrule set
+    }
+    if {$ky == 1} { return $a }
+    # vertical pass
+    set H [expr {$t + $ch*$ky + $b}]
+    set n [image create photo -width $W -height $H]
+    if {$t} { $n copy $a -from 0 0 $W $t -to 0 0 -compositingrule set }
+    $n copy $a -from 0 $t $W [expr {$t+$ch}] -to 0 $t $W [expr {$t+$ch*$ky}] \
+        -compositingrule set
+    if {$b} {
+        $n copy $a -from 0 [expr {$h-$b}] $W $h -to 0 [expr {$H-$b}] -compositingrule set
+    }
+    image delete $a
+    return $n
+}
+
+# Copy of IMG cut down to height H: top T rows, middle filler, bottom B rows
+proc msstyles::theme::Shrink {img h t b} {
+    set w [image width $img]
+    set ih [image height $img]
+    if {$t + $b > $h} { set t [expr {$h/2}]; set b [expr {$h - $t}] }
+    set n [image create photo -width $w -height $h]
+    $n copy $img -from 0 0 $w $h -to 0 0 -compositingrule set
+    $n copy $img -from 0 [expr {$ih - $b}] $w $ih -to 0 [expr {$h - $b}] \
+        -compositingrule set
+    return $n
+}
+
+# Property that holds the glyph strip of CLASS.PART ("" if none):
+# GlyphImageFile, or ImageFile1 when GlyphType = ImageGlyph (XP scroll
+# arrows, Vista+ combobox/spin buttons keep their glyphs there).
+proc msstyles::theme::GlyphKey {ms class part} {
+    if {[msstyles::prop $ms $class $part "" glyphimagefile ""] ne ""} {
+        return glyphimagefile
+    }
+    if {[string tolower [msstyles::prop $ms $class $part "" glyphtype ""]] eq "imageglyph"
+            && [msstyles::prop $ms $class $part "" imagefile1 ""] ne ""} {
+        return imagefile1
+    }
+    return ""
+}
+
+# BorderFill part -> 3x3 photo element
+proc msstyles::theme::BorderFill {ms elem class part {statecolors {}} {minbs 1} {pad ""} {size ""}} {
+    set bc [msstyles::color [msstyles::prop $ms $class $part "" bordercolor "127 157 185"]]
+    set fc [msstyles::color [msstyles::prop $ms $class $part "" fillcolor "255 255 255"]]
+    set bs [msstyles::prop $ms $class $part "" bordersize 1]
+    if {![string is integer -strict $bs] || $bs < $minbs} { set bs $minbs }
+    if {$pad eq ""} { set pad [expr {$bs + 1}] }
+    # the field's padding insets child elements (combobox button height)
+    msstyles::stretch::Register $elem [dict create inset [expr {$bs + 1}]]
+    set spec [list [Box $bc $fc $bs]]
+    foreach {state stname} $statecolors {
+        set b2 [msstyles::color [msstyles::prop $ms $class $part $stname bordercolor ""]]
+        set f2 [msstyles::color [msstyles::prop $ms $class $part $stname fillcolor ""]]
+        if {$b2 eq ""} { set b2 $bc }
+        if {$f2 eq ""} { set f2 $fc }
+        set spec [linsert $spec 1 $state [Box $b2 $f2 $bs]]
+    }
+    ttk::style element create $elem image $spec -border $bs -sticky nsew \
+        -padding $pad -width [expr {max(2*$bs + 1, $size eq "" ? 0 : $size)}]         -height [expr {max(2*$bs + 1, $size eq "" ? 0 : $size)}]
+}
+
+proc msstyles::theme::Box {bc fc bs} {
+    # 48 px centre instead of 1 px: see Expand
+    set n [expr {2*$bs + 48}]
+    set img [image create photo -width $n -height $n]
+    $img put $bc -to 0 0 $n $n
+    $img put $fc -to $bs $bs [expr {$n-$bs}] [expr {$n-$bs}]
+    return $img
+}
+
+proc msstyles::theme::create {ms args} {
+    set o [dict merge {-name msstyles -parent default} $args]
+    # ttk elements cannot be redefined or deleted, so loading another
+    # style (or colour scheme) creates a fresh theme: msstyles, msstyles2 ...
+    set base [dict get $o -name]
+    set name $base
+    set n 1
+    while {$name in [ttk::style theme names]} {
+        set name $base[incr n]
+    }
+    ttk::style theme create $name -parent [dict get $o -parent]
+    set before [dict create]
+    foreach i [image names] { dict set before $i 1 }
+    set ::msstyles::stretch::building $name
+    ttk::style theme settings $name [list msstyles::theme::Settings $ms]
+    set ::msstyles::stretch::building ""
+    # remember every photo this theme made, so delete can free them
+    variable images
+    set images($name) [lmap i [image names] {
+        if {[dict exists $before $i]} continue
+        set i
+    }]
+    msstyles::stretch::Install
+    ReadonlyNoSelect
+    Tablelist $ms $name
+    # handle, for helpers that build more images later (treectrl.tcl)
+    variable handle
+    set handle($name) $ms
+    return $name
+}
+
+# Tablelist (tklib) looks for a proc tablelist::<theme>Theme that fills
+# its themeDefaults array; for unknown themes it falls back to Tk's
+# "default" look (light stripes, X11 arrows).  Define one per theme:
+# theme colours, no stripes, and the tree style closest to the style.
+proc msstyles::theme::Tablelist {ms name} {
+    variable colors
+    variable tablelist
+    set c $colors($name)
+    set file [string tolower [file tail [msstyles::filename $ms]]]
+    set scheme [string tolower [msstyles::meta $ms scheme]]
+    set dark [expr {[Lum [dict get $c field]] < 128}]
+    if {[msstyles::format $ms] eq "xp"} {
+        set arrow flat9x5
+        if {[string match *homestead* $scheme] || [string match *olive* $scheme]} {
+            set tree winxpOlive
+        } elseif {[string match *metallic* $scheme] || [string match *silver* $scheme]} {
+            set tree winxpSilver
+        } else {
+            set tree winxpBlue
+        }
+    } else {
+        set arrow flatAngle7x4
+        if {[string match *vista* $file]} {
+            set tree vistaAero
+        } elseif {[regexp {1[01]|aero\.msstyles|aerolite} $file]} {
+            set tree win10
+        } else {
+            set tree win7Aero
+        }
+    }
+    if {$dark} { set tree white }
+    set tablelist($name) [list $tree $arrow]
+    namespace eval ::tablelist {}
+    proc ::tablelist::${name}Theme {} [list ::msstyles::theme::TablelistDefaults $name]
+}
+
+proc msstyles::theme::TablelistDefaults {name} {
+    variable colors
+    variable tablelist
+    upvar #0 ::tablelist::themeDefaults td
+    dict with colors($name) {}
+    lassign $tablelist($name) tree arrow
+    # the white tree style comes in scaled variants (white100 ... white200)
+    if {$tree eq "white"} {
+        set pct [expr {[info exists ::tablelist::scalingpct] ? $::tablelist::scalingpct : 100}]
+        set tree white$pct
+    }
+    set font [ttk::style lookup . -font {} TkDefaultFont]
+    array set td [list         -background $field -foreground $fieldfg -disabledforeground $gray         -stripebackground "" -selectbackground $sel -selectforeground $selfg         -selectborderwidth 0 -font $font -labelfont $font         -labelbackground $face -labeldeactivatedBg $face         -labeldisabledBg $face -labelactiveBg $face -labelpressedBg $face         -labelforeground $fg -labeldisabledFg $gray -labelactiveFg $fg         -labelpressedFg $fg -labelborderwidth 0 -labelpady 1         -arrowcolor $fg -arrowstyle $arrow -treestyle $tree]
+}
+
+# A stripe colour for alternating rows (tablelist -stripebackground,
+# treectrl item backgrounds): the field colour moved 6% towards the text
+# colour, so it works on light and dark styles alike.
+proc msstyles::theme::stripe {{theme ""}} {
+    variable colors
+    if {$theme eq ""} { set theme [ttk::style theme use] }
+    if {![info exists colors($theme)]} { return "" }
+    set c $colors($theme)
+    lassign [winfo rgb . [dict get $c field]] r1 g1 b1
+    lassign [winfo rgb . [dict get $c fieldfg]] r2 g2 b2
+    ::format #%02x%02x%02x {*}[lmap a [list $r1 $g1 $b1] b [list $r2 $g2 $b2] {
+        expr {(($a * 94 + $b * 6) / 100) >> 8}
+    }]
+}
+
+# perceived brightness of a Tk colour, 0-255
+proc msstyles::theme::Lum {color} {
+    lassign [winfo rgb . $color] r g b
+    expr {(299*$r + 587*$g + 114*$b) / 1000 / 257}
+}
+
+# Free a theme that is no longer in use.  ttk cannot delete themes or
+# elements, but deleting the photos releases their instances (on Windows
+# every photo instance is a GDI bitmap, and a process may only have
+# 10000 GDI objects: switching styles many times would otherwise end in
+# "Fail to allocate bitmap").  The theme stays registered, drawing nothing.
+proc msstyles::theme::delete {name} {
+    variable images
+    variable colors
+    variable roThemes
+    if {$name eq [ttk::style theme use]} {
+        error "theme \"$name\" is in use"
+    }
+    if {[info exists images($name)]} {
+        foreach i $images($name) { catch {image delete $i} }
+        unset images($name)
+    }
+    variable tablelist
+    variable handle
+    unset -nocomplain colors($name) roThemes($name) tablelist($name)         handle($name)
+    catch {rename ::tablelist::${name}Theme ""}
+    msstyles::stretch::Forget_theme $name
+}
+
+proc msstyles::theme::Font {ms} {
+    set deffont [expr {[msstyles::format $ms] eq "xp" ? "Tahoma, 8" : "Segoe UI, 9"}]
+    set spec [msstyles::prop $ms sysmetrics "" "" msgboxfont $deffont]
+    set parts [split $spec ,]
+    set fam [string trim [lindex $parts 0]]
+    set size [string trim [lindex $parts 1]]
+    if {![string is integer -strict $size]} { set size 8 }
+    # a theme font that is not installed (Capriccio: AvantGarde LT 7):
+    # use the default UI font instead of Tk's arbitrary substitute
+    if {[string tolower $fam] ni [lmap x [font families] {string tolower $x}]} {
+        lassign [split $deffont ,] fam dsize
+        set fam [string trim $fam]
+        set size [expr {max($size, [string trim $dsize])}]
+    }
+    set f [list $fam $size]
+    foreach x [lrange $parts 2 end] {
+        if {[string tolower [string trim $x]] eq "bold"} { lappend f bold }
+    }
+    if {"msstylesFont" ni [font names]} {
+        font create msstylesFont {*}[font actual $f]
+    } else {
+        font configure msstylesFont {*}[font actual $f]
+    }
+    return msstylesFont
+}
+
+proc msstyles::theme::Settings {ms} {
+    set P [list msstyles::prop $ms]
+    # XP keeps [SysMetrics] colours in the ini; for Vista+ styles they
+    # are not decoded yet, so fall back to the Windows 10 defaults.
+    if {[msstyles::format $ms] eq "xp"} {
+        set def {btnface "236 233 216" highlight "49 106 197"
+                 highlighttext "255 255 255" graytext "172 168 153" window "255 255 255"
+                 windowtext "0 0 0" btntext "0 0 0"}
+    } else {
+        set def {btnface "240 240 240" highlight "0 120 215"
+                 highlighttext "255 255 255" graytext "109 109 109" window "255 255 255"
+                 windowtext "0 0 0" btntext "0 0 0"}
+    }
+    foreach {k v} $def {
+        set c($k) [msstyles::color [{*}$P sysmetrics "" "" $k $v]]
+        if {$c($k) eq ""} { set c($k) [msstyles::color $v] }
+    }
+    set face $c(btnface); set hl $c(highlight); set hlt $c(highlighttext)
+    set gray $c(graytext); set win $c(window)
+    set fg $c(btntext); set wfg $c(windowtext)
+    set font [Font $ms]
+
+    ttk::style configure . -background $face -foreground $fg \
+        -font $font -selectbackground $hl -selectforeground $hlt \
+        -fieldbackground $win -troughcolor $face -insertcolor $wfg
+    ttk::style map . -foreground [list disabled $gray]
+
+    # ---- push button
+    if {[Element $ms Button.button button pushbutton -map pushbutton]} {
+        set tc [msstyles::color [{*}$P button pushbutton disabled textcolor ""]]
+        ttk::style layout TButton {
+            Button.button -sticky nswe -children {
+                Button.padding -sticky nswe -children {Button.label -sticky nswe}
+            }
+        }
+        ttk::style configure TButton -padding {8 3} -anchor center -width -9
+        if {$tc ne ""} { ttk::style map TButton -foreground [list disabled $tc] }
+    }
+    # ---- check / radio (first DPI image = 13px on XP)
+    Element $ms Checkbutton.indicator button checkbox -map checkbox \
+        -truesize 1 -sticky "" -padding {0 0 4 0}
+    Element $ms Radiobutton.indicator button radiobutton -map radiobutton \
+        -truesize 1 -sticky "" -padding {0 0 4 0}
+    ttk::style configure TCheckbutton -padding 2
+    ttk::style configure TRadiobutton -padding 2
+
+    # ---- scrollbars
+    Element $ms Vertical.Scrollbar.trough scrollbar uppertrackvert -map track
+    Element $ms Horizontal.Scrollbar.trough scrollbar uppertrackhorz -map track
+    Element $ms Vertical.Scrollbar.thumb scrollbar thumbbtnvert -map thumb
+    Element $ms Horizontal.Scrollbar.thumb scrollbar thumbbtnhorz -map thumb
+    # Child elements are named *.thumb / *.uparrow ... so that the stock
+    # scrollbar bindings ([$w identify] matched against *thumb, *arrow)
+    # still work when the pointer is over the gripper or the glyph.
+    set hasGrip [Element $ms Vertical.grip.thumb scrollbar grippervert \
+                     -map thumb -truesize 1]
+    Element $ms Horizontal.grip.thumb scrollbar gripperhorz -map thumb -truesize 1
+    # ArrowBtn strip: up 0-3, down 4-7, left 8-11, right 12-15
+    # XP draws the arrow as a separate glyph (GlyphType = ImageGlyph,
+    # glyph strip in GlyphImageFile or ImageFile1).
+    set glyphKey [GlyphKey $ms scrollbar arrowbtn]
+    set glyph {}
+    foreach {e base} {uparrow 0 downarrow 4 leftarrow 8 rightarrow 12} {
+        Element $ms $e scrollbar arrowbtn -map thumb -base $base -padding 0
+        dict set glyph $e {}
+        if {$glyphKey ne "" && [Element $ms sbglyph.$e scrollbar arrowbtn \
+                -which $glyphKey -map thumb -base $base -truesize 1]} {
+            dict set glyph $e [list -children [list sbglyph.$e -sticky {}]]
+        }
+    }
+    set grip [expr {$hasGrip ? {-children {Vertical.grip.thumb -sticky {}}} : {}}]
+    ttk::style layout Vertical.TScrollbar [list \
+        Vertical.Scrollbar.trough -sticky nswe -children [list \
+            Vertical.Scrollbar.uparrow -side top -sticky we {*}[dict get $glyph uparrow] \
+            Vertical.Scrollbar.downarrow -side bottom -sticky we {*}[dict get $glyph downarrow] \
+            Vertical.Scrollbar.thumb -sticky nswe -unit 1 {*}$grip]]
+    set grip [expr {$hasGrip ? {-children {Horizontal.grip.thumb -sticky {}}} : {}}]
+    ttk::style layout Horizontal.TScrollbar [list \
+        Horizontal.Scrollbar.trough -sticky nswe -children [list \
+            Horizontal.Scrollbar.leftarrow -side left -sticky ns {*}[dict get $glyph leftarrow] \
+            Horizontal.Scrollbar.rightarrow -side right -sticky ns {*}[dict get $glyph rightarrow] \
+            Horizontal.Scrollbar.thumb -sticky nswe -unit 1 {*}$grip]]
+    set sw [{*}$P sysmetrics "" "" scrollbarwidth 17]
+    ttk::style configure TScrollbar -arrowsize $sw -width $sw
+
+    # ---- progress bar (Chunk image is tiled -> XP block look)
+    # (some themes, e.g. Wine "light", define them as BorderFill instead)
+    foreach {e part pad} {Horizontal.Progressbar.trough bar 1
+                          Vertical.Progressbar.trough barvert 1} {
+        if {![Element $ms $e progress $part]} {
+            BorderFill $ms $e progress $part {} 0 $pad
+        }
+    }
+    # the natural length of pbar is the length of the moving block in
+    # indeterminate mode (ttkProgress.c): at least 30 px like ttk's
+    # default -sliderlength, not the few pixels of a Vista chunk image
+    foreach {e part len} {Horizontal.Progressbar.pbar chunk {-width 30}
+                          Vertical.Progressbar.pbar chunkvert {-height 30}} {
+        if {![Element $ms $e progress $part -padding 0 {*}$len]} {
+            # a fill has no natural size: give it the usual bar thickness
+            BorderFill $ms $e progress $part {} 0 0 14
+        }
+    }
+    ttk::style layout Horizontal.TProgressbar {
+        Horizontal.Progressbar.trough -sticky nswe -children {
+            Horizontal.Progressbar.pbar -side left -sticky ns
+        }
+    }
+    ttk::style layout Vertical.TProgressbar {
+        Vertical.Progressbar.trough -sticky nswe -children {
+            Vertical.Progressbar.pbar -side bottom -sticky we
+        }
+    }
+    ttk::style configure TProgressbar -thickness 18
+
+    # ---- notebook
+    # tab height = text + element padding + style padding; the selected
+    # tab is drawn 2 px higher and 1 px lower (covers the pane's top edge)
+    set th [expr {[font metrics $font -linespace] + 8}]
+    if {[Element $ms Notebook.tab tab toptabitem -map tab -padding {6 2 6 2}             -prescale [list [expr {$th + 3}] $th]]} {
+        ttk::style configure TNotebook.Tab -padding {6 2}
+        ttk::style map TNotebook.Tab -expand {selected {2 2 2 1}}
+    }
+    Element $ms Notebook.client tab pane
+    ttk::style configure TNotebook -tabmargins {2 2 2 0}
+
+    # ---- treeview heading
+    if {[Element $ms Treeheading.cell header headeritem -map header]} {
+        ttk::style configure Heading -padding {4 1}
+    }
+    ttk::style configure Treeview -background $win -fieldbackground $win
+    ttk::style map Treeview -background [list selected $hl] \
+        -foreground [list selected $hlt]
+
+    # ---- treeview: BorderFill field, stock open/closed indicator
+    BorderFill $ms Treeview.field treeview ""
+    # The +/- glyph (TreeView.Glyph) is not used: an image element only
+    # sees the item state through a state map, and open items do not match
+    # user1 there (checked with Tk 8.6.18 and 9.0.4; leaves still match
+    # user2), so it would show "+" on open items.  The stock indicator
+    # reads the open flag in C; give it the text colour and some room.
+    ttk::style configure Item -foreground $wfg -indicatormargins {2 2 4 2}
+
+    # ---- entry / combobox / spinbox (BorderFill fields)
+    # Vista+ has real border images (Edit.EditBorder_NoScroll,
+    # ComboBox.Border / .Readonly); XP and lite themes use BorderFill.
+    if {![Element $ms Entry.field edit editborder_noscroll -map field -padding 3 -natural 0]} {
+        BorderFill $ms Entry.field edit edittext
+    }
+    if {![Element $ms Spinbox.field edit editborder_noscroll -map field -padding 3 -natural 0]} {
+        BorderFill $ms Spinbox.field edit edittext
+    }
+    set ro {}
+    set pi [msstyles::partimage $ms combobox readonly]
+    if {$pi ne ""} {
+        lassign $pi img count layout
+        # readonly frames first (more specific states win in ttk maps)
+        set rs [Spec $ms $img $count $layout readonly]
+        set ro [concat [lrange $rs 1 end] [list readonly [lindex $rs 0]]]
+        variable roThemes
+        set roThemes($::msstyles::stretch::building) 1
+    }
+    if {![Element $ms Combobox.field combobox border -map field -padding 3 -extra $ro -natural 0]} {
+        BorderFill $ms Combobox.field combobox "" {disabled disabled active hot}
+    }
+    # field text colour (Edit.EditText TextColor; dark themes)
+    set etc [msstyles::color [{*}$P edit edittext "" textcolor ""]]
+    if {$etc eq ""} { set etc $wfg }
+    set efill [msstyles::color [{*}$P edit "" "" fillcolor ""]]
+    foreach w {TEntry TCombobox TSpinbox} {
+        ttk::style configure $w -foreground $etc -insertcolor $etc
+        if {$efill ne ""} { ttk::style configure $w -fieldbackground $efill }
+    }
+    # colours for classic Tk widgets (see applyClassic)
+    variable colors
+    set colors($::msstyles::stretch::building) [dict create         face $face fg $fg field [expr {$efill ne "" ? $efill : $win}]         fieldfg $etc sel $hl selfg $hlt gray $gray]
+    # Vista+: DropDownButtonRight is the button inside the field (its
+    # normal frame is empty: only the arrow shows until hot/pressed).
+    # A read-only combobox is one big button (ComboBox.Readonly), so its
+    # drop-down part draws the arrow only.  XP: the classic DropDownButton.
+    set bpart dropdownbutton
+    if {[msstyles::format $ms] ne "xp"
+            && [msstyles::partimage $ms combobox dropdownbuttonright] ne ""} {
+        set bpart dropdownbuttonright
+    }
+    set cbx {}
+    if {$ro ne ""} {
+        lassign [msstyles::partimage $ms combobox $bpart] bi bc bl
+        set f0 [msstyles::frame $ms $bi $bc $bl 0]
+        set e [image create photo -width [image width $f0] -height [image height $f0]]
+        set cbx [list readonly $e]
+    }
+    if {[Element $ms Combobox.downarrow combobox $bpart -map combo -padding 0 -width 17 -natural 0 -extra $cbx]} {
+        set gk [GlyphKey $ms combobox $bpart]
+        if {$gk ne "" && [Element $ms cbglyph.downarrow combobox $bpart \
+                 -which $gk -map combo -truesize 1]} {
+            ttk::style layout TCombobox {
+                Combobox.field -sticky nswe -children {
+                    Combobox.downarrow -side right -sticky ns -children {
+                        cbglyph.downarrow -sticky {}
+                    }
+                    Combobox.padding -expand 1 -sticky nswe -children {
+                        Combobox.textarea -sticky nswe
+                    }
+                }
+            }
+        }
+    }
+    # Spin.Up / Spin.Down: 4-frame background + GlyphImageFile
+    set ok 1
+    foreach {e part} {uparrow up downarrow down} {
+        set ah [expr {([font metrics $font -linespace] + 5) / 2}]
+        set ok [expr {$ok && [Element $ms Spinbox.$e spin $part -map combo -padding 0 -maxheight $ah -width 15]}]
+        set g($e) {}
+        set gk [GlyphKey $ms spin $part]
+        if {$gk ne "" && [Element $ms spinglyph.$e spin $part -which $gk \
+                 -map combo -truesize 1]} {
+            set g($e) [list -children [list spinglyph.$e -sticky {}]]
+        }
+    }
+    if {$ok} {
+        ttk::style layout TSpinbox [list \
+            Spinbox.field -side top -sticky we -children [list \
+                null -side right -sticky ns -children [list \
+                    Spinbox.uparrow -side top -sticky nse {*}$g(uparrow) \
+                    Spinbox.downarrow -side bottom -sticky nse {*}$g(downarrow)] \
+                Spinbox.padding -sticky nswe -children {
+                    Spinbox.textarea -sticky nswe
+                }]]
+        ttk::style configure TSpinbox -arrowsize 15
+    }
+    ttk::style configure TEntry -padding 2
+    ttk::style configure TCombobox -padding 2 -arrowsize 17
+    ttk::style configure TSpinbox -padding 2
+
+    # ---- menubutton: push button face + combobox arrow glyph
+    if {[Element $ms Menubutton.border button pushbutton -map pushbutton]} {
+        set gk [GlyphKey $ms combobox dropdownbutton]
+        if {$gk ne ""} {
+            Element $ms Menubutton.indicator combobox dropdownbutton \
+                -which $gk -map combo -truesize 1 -padding {4 0 0 0}
+        }
+        ttk::style configure TMenubutton -padding {8 3}
+    }
+
+    # ---- toolbutton: Toolbar.Button (normal hot pressed disabled checked hotchecked)
+    if {[Element $ms Toolbutton.border toolbar button -map toolbutton]} {
+        ttk::style layout Toolbutton {
+            Toolbutton.border -sticky nswe -children {
+                Toolbutton.padding -sticky nswe -children {Toolbutton.label -sticky nswe}
+            }
+        }
+        ttk::style configure Toolbutton -padding {6 3} -anchor center
+    }
+
+    # ---- scale: TrackBar.Track (thin, centred) + pointer thumbs
+    if {[Element $ms Horizontal.Scale.trough trackbar track -sticky ew]} {
+        Element $ms Vertical.Scale.trough trackbar trackvert -sticky ns
+    } else {
+        BorderFill $ms Horizontal.Scale.trough trackbar track
+        BorderFill $ms Vertical.Scale.trough trackbar trackvert
+    }
+    if {![Element $ms Horizontal.Scale.slider trackbar thumbbottom -map trackthumb -truesize 1]} {
+        Element $ms Horizontal.Scale.slider trackbar thumb -map trackthumb -truesize 1
+    }
+    if {![Element $ms Vertical.Scale.slider trackbar thumbright -map trackthumb -truesize 1]} {
+        Element $ms Vertical.Scale.slider trackbar thumbvert -map trackthumb -truesize 1
+    }
+    ttk::style configure TScale -groovewidth 4
+
+    # ---- sizegrip: Status.Gripper
+    Element $ms Sizegrip.sizegrip status gripper -truesize 1 -sticky se
+
+    # ---- groupbox (labelframe border)
+    if {[Element $ms Labelframe.border button groupbox]} {
+        set tc [msstyles::color [{*}$P button groupbox "" textcolor ""]]
+        if {$tc ne ""} { ttk::style configure TLabelframe.Label -foreground $tc }
+    }
+}
+
+# Vista+ draws a read-only (drop-down list) combobox like a button, with
+# no text selection.  ttk selects the text on focus / pick, which paints a
+# highlight block over the button image; colours cannot be "none", so
+# clear that selection while an msstyles theme is in use.
+proc msstyles::theme::ReadonlyNoSelect {} {
+    variable roInstalled
+    if {[info exists roInstalled]} return
+    set roInstalled 1
+    foreach ev {<FocusIn> <<ComboboxSelected>> <<TraverseIn>> <ButtonRelease-1>} {
+        bind TCombobox $ev {+msstyles::theme::RoClear %W}
+    }
+}
+proc msstyles::theme::RoClear {w} {
+    after idle [list apply {{w} {
+        if {[winfo exists $w] && [$w instate readonly]
+                && [info exists ::msstyles::theme::roThemes([ttk::style theme use])]} {
+            $w selection clear
+        }
+    }} $w]
+}
+
+# Make classic Tk widgets (listbox, text, canvas, entry, spinbox, menu,
+# frame, label, ...) follow the current msstyles theme: sets option
+# database defaults for widgets created later and reconfigures the
+# existing ones below W.  Call it after "ttk::style theme use" (and again
+# for classic widgets created with explicit colours).
+proc msstyles::theme::applyClassic {{w .}} {
+    variable colors
+    set theme [ttk::style theme use]
+    if {![info exists colors($theme)]} return
+    set c $colors($theme)
+    dict with c {}
+    set field_opts [list -background $field -foreground $fieldfg         -selectbackground $sel -selectforeground $selfg         -insertbackground $fieldfg -highlightbackground $face         -highlightcolor $sel -disabledforeground $gray]
+    set face_opts [list -background $face -foreground $fg         -highlightbackground $face -activebackground $face         -activeforeground $fg -disabledforeground $gray]
+    # option database: priority above widgetDefault, below user settings
+    foreach {cls opts} [list Listbox $field_opts Text $field_opts             Entry $field_opts Spinbox $field_opts Canvas [list -background $field]             Frame [list -background $face] Toplevel [list -background $face]             Label $face_opts Button $face_opts Checkbutton $face_opts             Radiobutton $face_opts Scale $face_opts Labelframe $face_opts             Menu [list -background $face -foreground $fg -activebackground $sel                       -activeforeground $selfg -disabledforeground $gray]] {
+        foreach {opt val} $opts {
+            set name [string range $opt 1 end]
+            # option names are camelCase
+            set name [string map {selectbackground selectBackground
+                selectforeground selectForeground insertbackground insertBackground
+                highlightbackground highlightBackground highlightcolor highlightColor
+                disabledforeground disabledForeground activebackground activeBackground
+                activeforeground activeForeground} $name]
+            option add *$cls.$name $val 60
+        }
+        dict set ::msstyles::theme::classicOpts $cls $opts
+    }
+    ApplyClassicTree $w
+}
+
+proc msstyles::theme::ApplyClassicTree {w} {
+    variable classicOpts
+    if {![winfo exists $w]} return
+    set cls [winfo class $w]
+    if {$w eq "."} { set cls Toplevel }
+    if {[dict exists $classicOpts $cls]} {
+        foreach {opt val} [dict get $classicOpts $cls] {
+            catch {$w configure $opt $val}
+        }
+    }
+    foreach ch [winfo children $w] { ApplyClassicTree $ch }
+}
