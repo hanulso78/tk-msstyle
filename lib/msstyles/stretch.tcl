@@ -11,9 +11,9 @@
 #   msstyles::stretch::enable ?BOOL?   turn on/off (default on), refits all
 #
 # Notes: ttk elements cannot be deleted, so every new size adds one
-# element + its photos to the theme (cached; fine for normal dialogs,
-# noticeable only after very long live-resizing).  Parts whose box ttk
-# does not expose (scrollbar thumb, notebook tabs) keep tiling.
+# element to the theme; its photos are deleted again once no widget shows
+# that size (see Use / Release).  Parts whose box ttk does not expose
+# (scrollbar thumb, notebook tabs) keep tiling.
 
 namespace eval msstyles::stretch {
     variable enabled 1
@@ -22,6 +22,7 @@ namespace eval msstyles::stretch {
     variable cache           ;# cache(theme,key) -> element / style name
     variable orig            ;# orig(widget) -> style before we replaced it
     variable seq 0
+    variable delay 150       ;# ms of stillness before refitting a resized widget
     variable installed 0
     variable classes {TButton TCheckbutton TRadiobutton TMenubutton
                       TProgressbar TScrollbar TCombobox TEntry TSpinbox}
@@ -66,24 +67,105 @@ proc msstyles::stretch::FitAll {w} {
 proc msstyles::stretch::Forget_theme {theme} {
     variable info
     variable cache
-    array unset info $theme,*
-    array unset cache $theme,*
+    variable eimgs
+    variable selems
+    variable srefs
+    variable erefs
+    variable use
+    foreach k [array names eimgs $theme,*] {
+        foreach i $eimgs($k) { catch {image delete $i} }
+    }
+    foreach w [array names use] {
+        if {[lindex $use($w) 0] eq $theme} { unset use($w) }
+    }
+    foreach a {info cache eimgs selems srefs erefs} {
+        array unset $a $theme,*
+    }
 }
 
 proc msstyles::stretch::Forget {w} {
     variable orig
+    variable pending
     unset -nocomplain orig($w)
+    if {[info exists pending($w)]} {
+        after cancel $pending($w)
+        unset pending($w)
+    }
+    Release $w
 }
 
-# coalesce bursts of <Configure> into one fit per widget
+# Reference counts, so that the photos of sizes no widget shows any more
+# are deleted.  Without this, live-resizing a window kept adding photos
+# (and, on Windows, GDI bitmaps: 10000 per process) until Tk died with
+# "Fail to allocate bitmap".  The ttk elements stay (they cannot be
+# deleted) but no longer hold any pixels.
+#   use(w)            -> {theme stylekey} the widget shows
+#   srefs(theme,sk)   -> number of widgets showing that style
+#   selems(theme,sk)  -> element keys the style uses
+#   erefs(theme,ek)   -> number of shown styles using that element
+#   eimgs(theme,ek)   -> photos made for that element
+proc msstyles::stretch::Use {w theme skey} {
+    variable use
+    variable srefs
+    variable selems
+    variable erefs
+    if {[info exists use($w)] && $use($w) eq [list $theme $skey]} return
+    # count the new style first: it may share elements with the old one,
+    # whose photos must then survive the release
+    if {[incr srefs($theme,$skey)] == 1} {
+        foreach ek $selems($theme,$skey) { incr erefs($theme,$ek) }
+    }
+    Release $w
+    set use($w) [list $theme $skey]
+}
+
+proc msstyles::stretch::Release {w} {
+    variable use
+    variable srefs
+    variable selems
+    variable erefs
+    variable eimgs
+    variable cache
+    if {![info exists use($w)]} return
+    lassign $use($w) theme skey
+    unset use($w)
+    if {![info exists srefs($theme,$skey)]} return
+    if {[incr srefs($theme,$skey) -1] > 0} return
+    foreach ek $selems($theme,$skey) {
+        if {[incr erefs($theme,$ek) -1] > 0} continue
+        if {[info exists eimgs($theme,$ek)]} {
+            foreach i $eimgs($theme,$ek) { catch {image delete $i} }
+        }
+        unset -nocomplain eimgs($theme,$ek) erefs($theme,$ek) cache($theme,$ek)
+    }
+    unset -nocomplain srefs($theme,$skey) selems($theme,$skey) cache($theme,$skey)
+}
+
+# Coalesce bursts of <Configure> into one fit per widget.  The first fit
+# runs at idle time; after that, while the size keeps changing (a window
+# being resized with the mouse), wait until it has been still for a
+# moment: building the stretched photos for every intermediate size made
+# live resizing slow.  In between the widget keeps its last images, which
+# ttk tiles to the new size.
 proc msstyles::stretch::Schedule {w} {
     variable pending
-    if {[info exists pending($w)]} return
-    set pending($w) [after idle [list msstyles::stretch::Run $w]]
+    variable use
+    variable delay
+    if {![info exists use($w)]} {
+        if {![info exists pending($w)]} {
+            set pending($w) [after idle [list msstyles::stretch::Run $w]]
+        }
+        return
+    }
+    if {[info exists pending($w)]} { after cancel $pending($w) }
+    set pending($w) [after $delay [list msstyles::stretch::Run $w]]
 }
 proc msstyles::stretch::Run {w} {
     variable pending
-    unset -nocomplain pending($w)
+    if {[info exists pending($w)]} {
+        after cancel $pending($w)
+        unset pending($w)
+    }
     if {[winfo exists $w]} { Fit $w }
 }
 
@@ -105,6 +187,7 @@ proc msstyles::stretch::BaseStyle {w} {
 }
 
 proc msstyles::stretch::Restore {w base} {
+    Release $w
     if {[string match msfit* [$w cget -style]]} {
         # an explicit default style name is fine: same layout as ""
         $w configure -style $base
@@ -172,6 +255,8 @@ proc msstyles::stretch::Fit {w} {
     variable info
     variable cache
     variable seq
+    variable eimgs
+    variable selems
     set theme [ttk::style theme use]
     set base [BaseStyle $w]
     if {!$enabled || [array names info $theme,*] eq ""} {
@@ -194,6 +279,7 @@ proc msstyles::stretch::Fit {w} {
     if {$W <= 1 || $H <= 1} return
     set layout [ttk::style layout $base]
     set map {}
+    set ekeys {}
     foreach e [Elements $layout] {
         if {![info exists info($theme,$e)]
                 || ![dict exists $info($theme,$e) spec]} continue
@@ -206,20 +292,21 @@ proc msstyles::stretch::Fit {w} {
         set key elem,$e,${bw}x$bh
         if {![info exists cache($theme,$key)]} {
             set name msfit[incr seq].$e
+            set made {}
             set spec [lmap x [dict get $d spec] {
                 if {$x in [image names]} {
                     set n [Scale9 $x {*}[dict get $d border] $bw $bh]
-                    if {$n ne $x} {
-                        lappend ::msstyles::theme::images($theme) $n
-                    }
+                    if {$n ne $x} { lappend made $n }
                     set n
                 } else { set x }
             }]
             ttk::style theme settings $theme [list \
                 ttk::style element create $name image $spec {*}[dict get $d opts]]
             set cache($theme,$key) $name
+            set eimgs($theme,$key) $made
         }
         dict set map $e $cache($theme,$key)
+        lappend ekeys $key
     }
     if {![dict size $map]} {
         Restore $w $base
@@ -231,7 +318,9 @@ proc msstyles::stretch::Fit {w} {
         ttk::style theme settings $theme [list \
             ttk::style layout $style [MapLayout $layout $map]]
         set cache($theme,$key) $style
+        set selems($theme,$key) $ekeys
     }
+    Use $w $theme $key
     if {[$w cget -style] ne $cache($theme,$key)} {
         $w configure -style $cache($theme,$key)
     }
