@@ -170,9 +170,33 @@ proc msstyles::window::Paint {top ms c name index ww hh} {
     # evenly: its stretchable rows are often just the keyed-out top edge
     if {$name eq "caption"} { set t 0; set b 0 }
     set img [msstyles::stretch::Scale9 $f $l $t $r $b $ww $hh]
+    if {$name eq "caption" && [info exists W($top,key)] && $W($top,key) ne ""} {
+        if {$img eq $f} {
+            set img [image create photo]
+            $img copy $f
+        }
+        HardCorners $img $ww $hh
+    }
     if {$img ne $f} { lappend W($top,imgs) $img }
     $c create image 0 0 -anchor nw -image $img -tags bg
     return 1
+}
+
+# The caption's rounded top corners are transparent, with soft edges on
+# Vista+.  The window keys out one colour, so a half-transparent pixel
+# would show blended with it: make each corner pixel either fully
+# transparent or opaque.
+proc msstyles::window::HardCorners {img ww hh} {
+    set n [expr {min(round(12 * [msstyles::dpi] / 96.0), $hh, $ww / 2)}]
+    for {set y 0} {$y < $n} {incr y} {
+        for {set i 0} {$i < $n} {incr i} {
+            foreach x [list $i [expr {$ww - 1 - $i}]] {
+                if {[$img transparency get $x $y]} continue
+                lassign [$img get $x $y] r g b
+                $img put [format #%02x%02x%02x $r $g $b] -to $x $y
+            }
+        }
+    }
 }
 
 proc msstyles::window::Schedule {top} {
@@ -222,11 +246,11 @@ proc msstyles::window::Redraw {top} {
         $c delete all
         $c configure -background $face
     }
-    # XP captions have rounded top corners keyed out with magenta: on
-    # Windows let the desktop show through there too
+    # captions have rounded top corners (XP keyed out with magenta,
+    # Vista+ alpha): on Windows let the desktop show through there
     if {[tk windowingsystem] eq "win32"} {
-        set key [expr {[msstyles::format $ms] eq "xp" ? "#ff00fe" : ""}]
-        if {$key ne ""} { $cap configure -background $key }
+        set key "#ff00fe"
+        $cap configure -background $key
         # changing it re-layers the whole window: only when it differs
         if {![info exists W($top,key)] || $W($top,key) ne $key} {
             set W($top,key) $key
