@@ -251,6 +251,7 @@ proc msstyles::photo {ms name args} {
 # Returns {photo imagecount layout} or {} if the part has no image.
 proc msstyles::partimage {ms class part {which imagefile}} {
     upvar #0 $ms S
+    set which [DpiKey $ms $class $part $which]
     set file [prop $ms $class $part "" $which]
     if {$which eq "imagefile" && ($file eq "" || (
             [prop $ms $class $part "" simplifiedimage ""] ne ""
@@ -290,6 +291,39 @@ proc msstyles::partimage {ms class part {which imagefile}} {
     }
     set layout [string tolower [prop $ms $class $part "" imagelayout vertical]]
     return [list $img $count $layout]
+}
+
+# Screen DPI used to pick between ImageFile1..7 (ImageSelectType = DPI).
+# Empty: from [tk scaling].  Set it before msstyles::theme::create.
+namespace eval msstyles { variable dpi "" }
+proc msstyles::dpi {} {
+    variable dpi
+    if {$dpi ne ""} { return $dpi }
+    if {[catch {expr {round([tk scaling] * 72)}} d]} { return 96 }
+    return $d
+}
+
+# With ImageSelectType = DPI, ImageFile1..7 are the same image drawn for
+# MinDpi1..7.  They replace ImageFile, or, when the part has an image
+# glyph, the glyph strip (ImageFile1).  Pick the largest that fits.
+proc msstyles::DpiKey {ms class part which} {
+    if {$which ni {imagefile imagefile1}} { return $which }
+    if {[string tolower [prop $ms $class $part "" imageselecttype ""]] ne "dpi"} {
+        return $which
+    }
+    set glyph [expr {[string tolower [prop $ms $class $part "" glyphtype ""]] eq "imageglyph"}]
+    if {$glyph && $which eq "imagefile"} { return $which }
+    if {!$glyph && $which eq "imagefile" && [prop $ms $class $part "" imagefile1 ""] eq ""} {
+        return $which
+    }
+    set dpi [dpi]
+    set best imagefile1
+    foreach n {1 2 3 4 5 6 7} def {96 120 144 192 240 288 384} {
+        if {[prop $ms $class $part "" imagefile$n ""] eq ""} { break }
+        set min [lindex [ints [prop $ms $class $part "" mindpi$n $def]] 0]
+        if {$min ne "" && $min <= $dpi} { set best imagefile$n }
+    }
+    return $best
 }
 
 # Win10 aerolite "simplified image": no bitmap, a COLORLIST with a

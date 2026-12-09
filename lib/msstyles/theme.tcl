@@ -362,6 +362,56 @@ proc msstyles::theme::Lum {color} {
     expr {(299*$r + 587*$g + 114*$b) / 1000 / 257}
 }
 
+# Switch to theme NAME (and make classic Tk widgets follow it) without
+# showing the repaint.  See freeze.
+proc msstyles::theme::use {name} {
+    freeze [list apply {{name} {
+        ttk::style theme use $name
+        msstyles::theme::applyClassic .
+    }} $name]
+}
+
+# Run SCRIPT (in the caller) with the screen frozen: Tk repaints every
+# widget one by one after a theme change, which shows as flicker for a few
+# hundred ms.  With the Img package (img::window) each visible toplevel is
+# covered by a still picture of itself while SCRIPT runs and the new look
+# is drawn underneath; the covers go away when that is done.  Without Img
+# SCRIPT just runs.
+proc msstyles::theme::freeze {script} {
+    set covers {}
+    if {[tk windowingsystem] ne "aqua" && ![catch {package require img::window}]} {
+        set tops [list .]
+        foreach w [winfo children .] {
+            if {[winfo toplevel $w] eq $w} { lappend tops $w }
+        }
+        set n 0
+        foreach top $tops {
+            if {![winfo ismapped $top] || [wm state $top] ne "normal"} continue
+            if {[catch {image create photo -format window -data $top} img]} continue
+            set c .__msfreeze[incr n]
+            toplevel $c -borderwidth 0 -highlightthickness 0
+            wm overrideredirect $c 1
+            catch {wm attributes $c -topmost [wm attributes $top -topmost]}
+            label $c.l -image $img -borderwidth 0 -highlightthickness 0
+            pack $c.l
+            wm geometry $c [winfo width $top]x[winfo height $top]+[winfo rootx $top]+[winfo rooty $top]
+            lappend covers $c $img
+        }
+        # let Windows paint the covers before anything changes underneath
+        if {[llength $covers]} { update idletasks; update }
+    }
+    set code [catch {uplevel 1 $script} result options]
+    if {[llength $covers]} {
+        # draw the new look while it is hidden, then uncover it at once
+        update idletasks
+        foreach {c img} $covers {
+            destroy $c
+            image delete $img
+        }
+    }
+    return -options $options $result
+}
+
 # Free a theme that is no longer in use.  ttk cannot delete themes or
 # elements, but deleting the photos releases their instances (on Windows
 # every photo instance is a GDI bitmap, and a process may only have
@@ -382,6 +432,7 @@ proc msstyles::theme::delete {name} {
     variable handle
     unset -nocomplain colors($name) roThemes($name) tablelist($name)         handle($name)
     catch {rename ::tablelist::${name}Theme ""}
+    catch {font delete msstylesFont_$name}
     msstyles::stretch::Forget_theme $name
 }
 
@@ -403,12 +454,16 @@ proc msstyles::theme::Font {ms} {
     foreach x [lrange $parts 2 end] {
         if {[string tolower [string trim $x]] eq "bold"} { lappend f bold }
     }
-    if {"msstylesFont" ni [font names]} {
-        font create msstylesFont {*}[font actual $f]
+    # one named font per theme: reconfiguring a shared one would re-lay
+    # out the widgets still showing the previous theme (visible flicker)
+    set name msstylesFont[expr {$::msstyles::stretch::building ne ""
+        ? "_$::msstyles::stretch::building" : ""}]
+    if {$name ni [font names]} {
+        font create $name {*}[font actual $f]
     } else {
-        font configure msstylesFont {*}[font actual $f]
+        font configure $name {*}[font actual $f]
     }
-    return msstylesFont
+    return $name
 }
 
 proc msstyles::theme::Settings {ms} {
@@ -654,6 +709,45 @@ proc msstyles::theme::Settings {ms} {
                 -which $gk -map combo -truesize 1 -padding {4 0 0 0}
         }
         ttk::style configure TMenubutton -padding {8 3}
+    }
+
+    # ---- menu bar (msstyles::menubar): Vista+ Menu.BarBackground (7) and
+    # Menu.BarItem (8: normal hot pushed disabled ...); XP flat menus use
+    # the MenuBar / MenuHilight colours.
+    set barbg [msstyles::color [{*}$P sysmetrics "" "" menubar ""]]
+    if {$barbg eq ""} { set barbg $face }
+    set barfg [msstyles::color [{*}$P menu 8 "" textcolor ""]]
+    if {$barfg eq ""} { set barfg [msstyles::color [{*}$P sysmetrics "" "" menutext ""]] }
+    if {$barfg eq ""} { set barfg $fg }
+    set barhl [msstyles::color [{*}$P sysmetrics "" "" menuhilight ""]]
+    set pi [msstyles::partimage $ms menu 7]
+    if {$pi ne ""} {
+        # the bar is a stretched image; take its middle pixel as the colour
+        # behind the items (their normal frame is transparent)
+        lassign $pi img count layout
+        set f [msstyles::frame $ms $img $count $layout 0]
+        lassign [$f get [expr {[image width $f]/2}] [expr {[image height $f]/2}]] pr pg pb
+        set barbg [::format #%02x%02x%02x $pr $pg $pb]
+    }
+    ttk::style configure Menubar.TFrame -background $barbg
+    ttk::style layout Menubar.TMenubutton {
+        Menubar.fill -sticky nswe -children {
+            Menubar.item -sticky nswe -children {
+                Menubutton.padding -sticky nswe -children {Menubutton.label -sticky nswe}
+            }
+        }
+    }
+    ttk::style configure Menubar.TMenubutton -background $barbg -foreground $barfg \
+        -padding {7 3} -anchor center -relief flat
+    ttk::style map Menubar.TMenubutton -foreground [list disabled $gray]
+    if {![Element $ms Menubar.item menu 8 -map combo]} {
+        # no bar item image: flat highlight (XP flat menus, aerolite)
+        ttk::style element create Menubar.item image [image create photo -width 1 -height 1] \
+            -sticky nswe
+        if {$barhl eq ""} { set barhl $hl }
+        ttk::style map Menubar.TMenubutton -background [list \
+            {pressed !disabled} $barhl {active !disabled} $barhl] \
+            -foreground [list disabled $gray {pressed !disabled} $hlt {active !disabled} $hlt]
     }
 
     # ---- toolbutton: Toolbar.Button (normal hot pressed disabled checked hotchecked)

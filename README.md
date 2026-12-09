@@ -8,6 +8,8 @@ tk-msstyle reads a `.msstyles` file — Luna, Royale, Zune, Windows 7, Windows 1
 * Tcl/Tk 8.6 and 9.0.
 * XP styles and Vista / 7 / 10 / 11 styles.
 * Classic Tk widgets, [tablelist](https://www.nemethi.de/) and [tktreectrl](https://github.com/tcltk-depot/tktreectrl) follow the theme too.
+* Optional themed menu bar and title bar / window frame.
+* Uses the style's high-DPI images on scaled displays.
 
 ## Screenshots
 
@@ -22,6 +24,12 @@ tk-msstyle reads a `.msstyles` file — Luna, Royale, Zune, Windows 7, Windows 1
 | tablelist | tktreectrl | tktreectrl in the demo |
 |---|---|---|
 | ![tablelist](docs/screenshots/example_tablelist.png) | ![treectrl](docs/screenshots/example_treectrl.png) | ![demo treectrl](docs/screenshots/demo_luna_treectrl.png) |
+
+### Themed title bar and menu bar
+
+| Luna | Windows 7 | SH-Dark |
+|---|---|---|
+| ![Luna title bar](docs/screenshots/titlebar_luna.png) | ![Windows 7 title bar](docs/screenshots/titlebar_windows7.png) | ![SH-Dark title bar](docs/screenshots/titlebar_shdark.png) |
 
 ### More styles
 
@@ -86,7 +94,8 @@ The demo lists every style in `testdata/`.
 ## Demo
 
 ```
-wish demo.tcl                            # all ttk widgets; switch styles from the toolbar
+wish demo.tcl                            # all ttk widgets; switch styles from the toolbar,
+                                         # View > Themed title bar
 wish demo.tcl path/to/style.msstyles
 wish viewer.tcl path/to/style.msstyles   # browse the images inside a style
 wish example.tcl path/to/style.msstyles  # the shortest example
@@ -101,12 +110,18 @@ wish examples/treectrl.tcl
 | `msstyles::open FILE ?-scheme NAME?` | Open a style file. |
 | `msstyles::schemes MS` | Colour schemes of an XP style. |
 | `msstyles::theme::create MS` | Create a ttk theme; returns its name. |
+| `msstyles::theme::use NAME` | Switch to a theme (and classic widgets) without flicker. |
+| `msstyles::theme::freeze SCRIPT` | Run SCRIPT while the windows are frozen, so they repaint once. |
 | `msstyles::theme::applyClassic ?W?` | Make classic Tk widgets follow the current theme. |
 | `msstyles::theme::delete NAME` | Free a theme you no longer use (call it when switching styles). |
 | `msstyles::theme::stripe` | A row stripe colour that suits the theme. |
 | `msstyles::treectrl::apply T` | Apply the current theme to a tktreectrl widget. |
 | `msstyles::treectrl::fill` | Selection colours for tktreectrl item elements. |
 | `msstyles::stretch::enable BOOL` | Turn real image stretching on or off (on by default). |
+| `msstyles::menubar::create W MENU` | A themed menu bar built from a Tk menu. |
+| `msstyles::window::decorate TOP` | Draw TOP's title bar and frame with the style; returns the client frame. |
+| `msstyles::window::refresh TOP` | Redraw the title bar (after `wm title`). |
+| `msstyles::dpi` | Screen DPI used to pick images; set `msstyles::dpi` to override. |
 | `msstyles::close MS` | Close a style file. |
 
 ### Switching styles at run time
@@ -114,12 +129,40 @@ wish examples/treectrl.tcl
 ```tcl
 set new [msstyles::open other.msstyles]
 set old [ttk::style theme use]
-ttk::style theme use [msstyles::theme::create $new]
-msstyles::theme::applyClassic .
+msstyles::theme::use [msstyles::theme::create $new]
 msstyles::theme::delete $old
 msstyles::close $ms
 set ms $new
 ```
+
+Tk repaints the widgets one by one after a theme change. With the [Img](https://sourceforge.net/projects/tkimg/) package installed, `theme::use` and `theme::freeze` hide that: the windows show a still picture of themselves until the new look is ready. Without Img the switch just repaints as usual.
+
+### Menu bar
+
+The native Windows menu bar ignores Tk colours. Build a themed one from the same menu instead of `. configure -menu`:
+
+```tcl
+menu .m
+.m add cascade -label File -underline 0 -menu [menu .m.file -tearoff 0]
+.m.file add command -label Exit -command exit
+pack [msstyles::menubar::create .bar .m] -side top -fill x
+```
+
+Alt+underlined letter and F10 open the menus.
+
+### Title bar and window frame
+
+```tcl
+set client [msstyles::window::decorate .]
+```
+
+The system title bar and border are replaced with the style's caption, frame and caption buttons. Widgets already in the window move into the returned client frame. Moving, resizing from the edges, maximising (button or double-click), minimising and the taskbar entry are handled by tk-msstyle. This is optional; windows you don't decorate keep the system frame.
+
+### High DPI
+
+Windows 7 – 11 styles contain checkboxes, radio buttons, tree marks and arrows for several DPIs. The one matching `tk scaling` is used. Set `msstyles::dpi` before `theme::create` to choose yourself.
+
+![Windows 10 at 150 %](docs/screenshots/dpi150_windows10.png)
 
 ### tablelist
 
@@ -140,10 +183,10 @@ See `examples/treectrl.tcl` for a complete example.
 
 ## Limitations
 
-* Window title bars and frames are drawn by the system, not by the style.
-* High-DPI image variants in a style are not used yet.
+* Decorated windows don't get Windows' snap layouts or Aero Snap.
+* Parts with no DPI variants in the style (scrollbars, slider thumbs) are drawn at their 96 DPI size.
 * The treeview expand/collapse mark uses Tk's own triangle.
-* The native Windows menu bar keeps the system colours.
+* Menus that drop down from the themed menu bar are still native Windows menus.
 
 ## Author
 

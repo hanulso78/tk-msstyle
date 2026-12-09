@@ -19,8 +19,7 @@ proc useStyle {file} {
     global ms T
     set new [msstyles::open $file]
     set old [ttk::style theme use]
-    ttk::style theme use [msstyles::theme::create $new]
-    msstyles::theme::applyClassic .
+    msstyles::theme::use [msstyles::theme::create $new]
     . configure -background [ttk::style lookup . -background]
     # treectrl: re-apply, and recolour the item elements
     msstyles::treectrl::apply $T

@@ -59,26 +59,30 @@ proc demo::Load {f {scheme ""}} {
             -message "Cannot load [file tail $f]:\n$err"
         return
     }
-    set old [ttk::style theme use]
-    ttk::style theme use $theme
-    msstyles::theme::applyClassic .
-    ThemeExtras
-    # free the previous theme's photos (GDI bitmaps on Windows) and handle
-    if {[string match msstyles* $old]} { msstyles::theme::delete $old }
-    if {$ms ne ""} { msstyles::close $ms }
-    set ms $new
-    set file [file normalize $f]
-    set ms_ms [expr {[clock milliseconds] - $t0}]
-    . configure -background [ttk::style lookup . -background] -cursor ""
-    wm title . "msstyles demo - [file tail $file] [msstyles::meta $ms scheme]"
-    .tb.style set [file tail $file]
-    .tb.scheme configure -values [msstyles::schemes $ms]
-    .tb.scheme set [msstyles::meta $ms scheme]
-    .tb.scheme state [expr {[llength [msstyles::schemes $ms]] ? "!disabled" : "disabled"}]
-    FillTree
-    .status.l configure -text "[file tail $file] ([msstyles::format $ms]):\
-        [llength [msstyles::images $ms]] images, theme $theme, ${ms_ms} ms"
-    RebuildSchemeMenu
+    # freeze: the window repaints once, with the new look (needs Img)
+    msstyles::theme::freeze {
+        set old [ttk::style theme use]
+        ttk::style theme use $theme
+        msstyles::theme::applyClassic .
+        ThemeExtras
+        # free the previous theme's photos (GDI bitmaps on Windows) and handle
+        if {[string match msstyles* $old]} { msstyles::theme::delete $old }
+        if {$ms ne ""} { msstyles::close $ms }
+        set ms $new
+        set file [file normalize $f]
+        set ms_ms [expr {[clock milliseconds] - $t0}]
+        . configure -background [ttk::style lookup . -background] -cursor ""
+        wm title . "msstyles demo - [file tail $file] [msstyles::meta $ms scheme]"
+        .tb.style set [file tail $file]
+        .tb.scheme configure -values [msstyles::schemes $ms]
+        .tb.scheme set [msstyles::meta $ms scheme]
+        .tb.scheme state [expr {[llength [msstyles::schemes $ms]] ? "!disabled" : "disabled"}]
+        FillTree
+        .status.l configure -text "[file tail $file] ([msstyles::format $ms]):\
+            [llength [msstyles::images $ms]] images, theme $theme, ${ms_ms} ms"
+        RebuildSchemeMenu
+        msstyles::window::refresh .
+    }
 }
 
 proc demo::RebuildSchemeMenu {} {
@@ -110,7 +114,7 @@ proc demo::FillTree {} {
 
 # ---------------------------------------------------------- menu / toolbar
 menu .mb
-.mb add cascade -label File -menu [menu .mb.f -tearoff 0]
+.mb add cascade -label File -underline 0 -menu [menu .mb.f -tearoff 0]
 .mb.f add command -label "Open .msstyles..." -accelerator Ctrl+O -command demo::Choose
 .mb.f add separator
 foreach f [demo::Known] {
@@ -118,11 +122,16 @@ foreach f [demo::Known] {
 }
 .mb.f add separator
 .mb.f add command -label Exit -command exit
-.mb add cascade -label Scheme -menu [menu .mb.s -tearoff 0]
-.mb add cascade -label View -menu [menu .mb.v -tearoff 0]
+.mb add cascade -label Scheme -underline 0 -menu [menu .mb.s -tearoff 0]
+.mb add cascade -label View -underline 0 -menu [menu .mb.v -tearoff 0]
 .mb.v add checkbutton -label "Stretch (off = ttk tiling)" -variable demo::stretch \
     -command {msstyles::stretch::enable $demo::stretch}
-. configure -menu .mb
+.mb.v add command -label "Themed title bar" -command {
+    msstyles::window::decorate .
+    .mb.v entryconfigure "Themed title bar" -state disabled
+}
+# themed menu bar instead of the native one (". configure -menu .mb")
+pack [msstyles::menubar::create .bar .mb] -side top -fill x
 bind . <Control-o> demo::Choose
 
 ttk::frame .tb -padding {8 4}

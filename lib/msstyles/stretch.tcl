@@ -40,7 +40,9 @@ proc msstyles::stretch::Install {} {
     set installed 1
     foreach c $classes {
         bind $c <Configure> {+msstyles::stretch::Schedule %W}
-        bind $c <<ThemeChanged>> {+msstyles::stretch::Schedule %W}
+        # fit right away (not after idle): the widget then repaints once,
+        # already with the new theme's stretched images
+        bind $c <<ThemeChanged>> {+msstyles::stretch::Run %W}
         bind $c <Destroy> {+msstyles::stretch::Forget %W}
     }
 }

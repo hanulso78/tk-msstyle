@@ -18,8 +18,7 @@ proc useStyle {file} {
     global ms
     set new [msstyles::open $file]
     set old [ttk::style theme use]
-    ttk::style theme use [msstyles::theme::create $new]
-    msstyles::theme::applyClassic .
+    msstyles::theme::use [msstyles::theme::create $new]
     . configure -background [ttk::style lookup . -background]
     .f.t configure -stripebackground [msstyles::theme::stripe]
     if {[string match msstyles* $old]} { msstyles::theme::delete $old }
