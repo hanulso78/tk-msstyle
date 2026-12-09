@@ -64,6 +64,7 @@ proc msstyles::theme::Border {value fw fh} {
 #   -map NAME  state table   -base N  first frame   -which imagefile key
 #   -sticky S  -padding P   -truesize 0/1 (override)  -count N
 proc msstyles::theme::Element {ms elem class part args} {
+    variable native
     set o [dict merge {-map "" -base 0 -which imagefile -sticky nsew
                        -padding "" -truesize "" -count "" -maxheight ""
                        -width "" -height "" -extra "" -natural 1 -prescale ""} $args]
@@ -121,9 +122,11 @@ proc msstyles::theme::Element {ms elem class part args} {
         set ex [expr {[string match *e* $st] && [string match *w* $st]}]
         set ey [expr {[string match *n* $st] && [string match *s* $st]}]
         set origSpec $spec
-        set spec [lmap x $spec {
-            if {$x in [image names]} { Expand $x {*}$border 48 $ex $ey } else { set x }
-        }]
+        if {!$native || $stype eq "tile"} {
+            set spec [lmap x $spec {
+                if {$x in [image names]} { Expand $x {*}$border 48 $ex $ey } else { set x }
+            }]
+        }
         lappend opts -border $border -sticky [dict get $o -sticky]
         # keep the natural size of the original frame (-width/-height
         # replace the image size in ttkImage.c, 8.6 and 9.0)
@@ -159,6 +162,14 @@ proc msstyles::theme::Element {ms elem class part args} {
     # -width is a minimum (e.g. a narrow Vista combobox button must still
     # leave room for its glyph)
     if {[dict get $o -width] ne ""} { lappend opts -width [dict get $o -width] }
+    if {$native} {
+        # msnine (C, Windows): one GDI call per piece, and it stretches
+        # by itself, so msstyles::stretch has nothing to do for it
+        set stretch [expr {!$truesize && $stype ne "tile"}]
+        ttk::style element create $elem msnine \
+            [expr {$stretch ? $origSpec : $spec}] {*}$opts -stretch $stretch
+        return 1
+    }
     ttk::style element create $elem image $spec {*}$opts
     # remember the unexpanded frames: msstyles::stretch builds exact-size
     # (really stretched) copies per widget size from them
@@ -183,6 +194,30 @@ proc msstyles::theme::Element {ms elem class part args} {
 # (scrollbar thumbs, arrows, the progress chunk, glyphs, the combobox
 # button) or on other backgrounds (menu bar, toolbars) keep their alpha.
 # theme::create -opaque 0 turns this off.
+# msnine: optional C element type that draws 9-slice frames natively
+# (GDI on Windows, XRender on X11), a few times faster than ttk's image
+# element (source in native/msnine.c).  Without the library for this
+# platform, or with MSSTYLES_NATIVE=0 in the environment, everything
+# works the same in Tcl.
+namespace eval msstyles::theme {
+    variable native 0
+    apply {{dir} {
+        variable native
+        if {[info exists ::env(MSSTYLES_NATIVE)] && !$::env(MSSTYLES_NATIVE)} return
+        if {$::tcl_platform(pointerSize) != 8} return
+        set v [expr {[package vsatisfies [package provide Tk] 9-] ? 90 : 86}]
+        switch -- [tk windowingsystem] {
+            win32 { set lib [file join $dir win32-x86_64 msnine$v.dll] }
+            x11 {
+                if {$::tcl_platform(os) ne "Linux"
+                    || $::tcl_platform(machine) ni {x86_64 amd64}} return
+                set lib [file join $dir linux-x86_64 libmsnine$v.so]
+            }
+            default return
+        }
+        if {[file exists $lib] && ![catch {load $lib Msnine}]} { set native 1 }
+    } ::msstyles::theme} [file dirname [file normalize [info script]]]
+}
 namespace eval msstyles::theme { variable flatElems {
     Button.button Checkbutton.indicator Radiobutton.indicator
     Vertical.Scrollbar.trough Horizontal.Scrollbar.trough

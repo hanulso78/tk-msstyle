@@ -5,6 +5,7 @@ Use Windows visual styles (`.msstyles` files) as Tk themes.
 tk-msstyle reads a `.msstyles` file — Luna, Royale, Zune, Windows 7, Windows 10, dark styles and many custom ones — and turns it into a ttk theme, so your Tk application looks the way that style looks.
 
 * Pure Tcl: nothing to compile. Works on Windows and Linux.
+* Optional small native library (included for Windows and Linux x86-64) that draws frames a few times faster.
 * Tcl/Tk 8.6 and 9.0.
 * XP styles and Vista / 7 / 10 / 11 styles.
 * Classic Tk widgets, [tablelist](https://www.nemethi.de/) and [tktreectrl](https://github.com/tcltk-depot/tktreectrl) follow the theme too.
@@ -181,6 +182,19 @@ $T element create t text -fill [dict get $fill text]
 ```
 
 See `examples/treectrl.tcl` for a complete example.
+
+### Native drawing (msnine)
+
+`lib/msstyles` includes a small C library that draws the style's 9-slice frames with GDI (Windows) or XRender (X11) instead of ttk's image element. It is loaded automatically when one fits:
+
+| Platform | Tk 8.6 | Tk 9.0 |
+|---|---|---|
+| Windows x86-64 | `win32-x86_64/msnine86.dll` | `win32-x86_64/msnine90.dll` |
+| Linux x86-64 | `linux-x86_64/libmsnine86.so` | `linux-x86_64/libmsnine90.so` |
+
+On other platforms, or with `MSSTYLES_NATIVE=0` in the environment, everything works the same in Tcl. `msstyles::theme::native` tells which is in use. With it, resizing a window and switching themes is about 2–4 times faster on Windows; on Linux the gain is smaller (X11 already draws images quickly). Frames are always stretched then, so `msstyles::stretch::enable 0` has no effect.
+
+To rebuild: `native/build.sh` (MSYS2 mingw64 on Windows, gcc with the libX11/libXrender headers on Linux; see the script for the Tk header paths).
 
 ## Limitations
 

@@ -1,0 +1,445 @@
+/*
+ * msnine.c -- a ttk element type that draws a 9-slice image in a few
+ * native calls (GDI on Windows, XRender on X11).
+ *
+ *   load msnine.dll (or libmsnine.so)
+ *   ttk::style element create NAME msnine IMAGESPEC ?options?
+ *
+ * IMAGESPEC is the same as for the "image" element type:
+ *   {defaultphoto ?statespec photo ...?}
+ * Options:
+ *   -border {l t r b}  (1, 2 or 4 ints, like ttk)   default 0
+ *   -padding {l t r b}                               default = -border
+ *   -sticky nsew                                     default nsew
+ *   -width W -height H  natural size (default: image size)
+ *   -stretch 0|1        1: edges and centre are stretched, 0: tiled
+ *
+ * Why: Tk draws an "image" element with -border as up to nine pieces and
+ * more where it tiles, and every piece is a separate trip through the
+ * photo code (on Windows a DC is fetched, blitted and released, with a
+ * read-back of the window for half transparent pixels).  Here every
+ * photo is converted once into a premultiplied 32 bpp bitmap (a DIB
+ * section on Windows, an ARGB Picture on X11), and an element is drawn
+ * with at most nine blend calls, stretched by the graphics system.
+ */
+#ifdef _WIN32
+#include <windows.h>
+#endif
+#include <tcl.h>
+#include <tk.h>
+#ifdef _WIN32
+#include <tkWinInt.h>
+#else
+#include <X11/Xlib.h>
+#include <X11/Xutil.h>
+#include <X11/extensions/Xrender.h>
+#endif
+#include <ttk/ttkTheme.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifndef TCL_SIZE_MAX
+typedef int Tcl_Size;
+#endif
+
+#ifndef DLLEXPORT
+#define DLLEXPORT
+#endif
+
+/* ---------------------------------------------------------- photo cache */
+
+typedef struct Pic {
+    Tcl_Interp *interp;
+    char *name;
+    Tk_Image token;         /* keeps change notifications coming */
+    int w, h;
+    int alpha;              /* any pixel with alpha < 255 */
+    int valid;
+#ifdef _WIN32
+    HBITMAP bmp;            /* premultiplied BGRA, top-down */
+#else
+    Display *dpy;
+    Pixmap pix;
+    Picture pict;
+#endif
+} Pic;
+
+static Tcl_HashTable picTable;   /* name -> Pic* */
+static int picTableInit = 0;
+
+static void PicFree(Pic *p) {
+#ifdef _WIN32
+    if (p->bmp) { DeleteObject(p->bmp); p->bmp = NULL; }
+#else
+    if (p->pict) { XRenderFreePicture(p->dpy, p->pict); p->pict = 0; }
+    if (p->pix) { XFreePixmap(p->dpy, p->pix); p->pix = 0; }
+#endif
+    p->valid = 0;
+}
+
+static void PicChanged(ClientData cd, int x, int y, int w, int h,
+                       int iw, int ih) {
+    (void) x; (void) y; (void) w; (void) h; (void) iw; (void) ih;
+    PicFree((Pic *) cd);    /* rebuilt on next draw */
+}
+
+/* premultiplied B,G,R,A bytes (little-endian ARGB32), w*h*4 */
+static void Premultiply(Tk_PhotoImageBlock *blk, unsigned char *bits, int *alphaPtr) {
+    int x, y, alpha = 0;
+    for (y = 0; y < blk->height; y++) {
+        unsigned char *s = blk->pixelPtr + y * blk->pitch;
+        unsigned char *d = bits + y * blk->width * 4;
+        for (x = 0; x < blk->width; x++, s += blk->pixelSize, d += 4) {
+            unsigned r = s[blk->offset[0]], g = s[blk->offset[1]], b = s[blk->offset[2]];
+            unsigned a = blk->offset[3] < blk->pixelSize ? s[blk->offset[3]] : 255;
+            if (a < 255) alpha = 1;
+            d[0] = (unsigned char) (b * a / 255);
+            d[1] = (unsigned char) (g * a / 255);
+            d[2] = (unsigned char) (r * a / 255);
+            d[3] = (unsigned char) a;
+        }
+    }
+    *alphaPtr = alpha;
+}
+
+static int PicLoad(Pic *p, Tk_Window tkwin) {
+    Tk_PhotoHandle ph;
+    Tk_PhotoImageBlock blk;
+    unsigned char *bits = NULL;
+    int alpha;
+
+    ph = Tk_FindPhoto(p->interp, p->name);
+    if (!ph) return 0;
+    Tk_PhotoGetImage(ph, &blk);
+    if (blk.width < 1 || blk.height < 1) return 0;
+#ifdef _WIN32
+    {
+        BITMAPINFO bi;
+        HDC sdc;
+        (void) tkwin;
+        memset(&bi, 0, sizeof bi);
+        bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bi.bmiHeader.biWidth = blk.width;
+        bi.bmiHeader.biHeight = -blk.height;    /* top-down */
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        bi.bmiHeader.biCompression = BI_RGB;
+        sdc = GetDC(NULL);
+        p->bmp = CreateDIBSection(sdc, &bi, DIB_RGB_COLORS, (void **) &bits, NULL, 0);
+        ReleaseDC(NULL, sdc);
+        if (!p->bmp || !bits) { p->bmp = NULL; return 0; }
+        Premultiply(&blk, bits, &alpha);
+        GdiFlush();
+    }
+#else
+    {
+        Display *dpy = Tk_Display(tkwin);
+        XRenderPictFormat *fmt = XRenderFindStandardFormat(dpy, PictStandardARGB32);
+        XImage *xi;
+        GC gc;
+        if (!fmt) return 0;
+        bits = (unsigned char *) malloc((size_t) blk.width * blk.height * 4);
+        if (!bits) return 0;
+        Premultiply(&blk, bits, &alpha);
+        p->dpy = dpy;
+        p->pix = XCreatePixmap(dpy, RootWindowOfScreen(Tk_Screen(tkwin)),
+                               blk.width, blk.height, 32);
+        xi = XCreateImage(dpy, NULL, 32, ZPixmap, 0, (char *) bits,
+                          blk.width, blk.height, 32, blk.width * 4);
+        xi->byte_order = LSBFirst;      /* bytes are B,G,R,A */
+        gc = XCreateGC(dpy, p->pix, 0, NULL);
+        XPutImage(dpy, p->pix, gc, xi, 0, 0, 0, 0, blk.width, blk.height);
+        XFreeGC(dpy, gc);
+        XDestroyImage(xi);              /* frees bits */
+        p->pict = XRenderCreatePicture(dpy, p->pix, fmt, 0, NULL);
+    }
+#endif
+    p->w = blk.width; p->h = blk.height; p->alpha = alpha; p->valid = 1;
+    return 1;
+}
+
+static Pic *PicGet(Tcl_Interp *interp, const char *name) {
+    int isNew;
+    Tcl_HashEntry *e;
+    Pic *p;
+    if (!picTableInit) { Tcl_InitHashTable(&picTable, TCL_STRING_KEYS); picTableInit = 1; }
+    e = Tcl_CreateHashEntry(&picTable, name, &isNew);
+    if (!isNew) return (Pic *) Tcl_GetHashValue(e);
+    p = (Pic *) ckalloc(sizeof(Pic));
+    memset(p, 0, sizeof *p);
+    p->interp = interp;
+    p->name = (char *) ckalloc(strlen(name) + 1);
+    strcpy(p->name, name);
+    p->token = Tk_GetImage(interp, Tk_MainWindow(interp), name, PicChanged, p);
+    Tcl_SetHashValue(e, p);
+    return p;
+}
+
+/* ---------------------------------------------------------- drawing */
+
+typedef struct {
+#ifdef _WIN32
+    HDC dst, src;
+    HGDIOBJ old;
+    TkWinDCState dcs;
+#else
+    Display *dpy;
+    Picture dst;
+    int scaled;             /* a transform is set on the source */
+#endif
+    Drawable d;
+    Pic *p;
+} Canvas;
+
+static int Begin(Canvas *c, Tk_Window tkwin, Drawable d, Pic *p) {
+    c->d = d; c->p = p;
+#ifdef _WIN32
+    c->dst = TkWinGetDrawableDC(Tk_Display(tkwin), d, &c->dcs);
+    c->src = CreateCompatibleDC(c->dst);
+    c->old = SelectObject(c->src, p->bmp);
+    SetStretchBltMode(c->dst, COLORONCOLOR);
+#else
+    {
+        XRenderPictFormat *fmt = XRenderFindVisualFormat(Tk_Display(tkwin), Tk_Visual(tkwin));
+        if (!fmt) return 0;
+        c->dpy = Tk_Display(tkwin);
+        c->dst = XRenderCreatePicture(c->dpy, d, fmt, 0, NULL);
+        c->scaled = 0;
+    }
+#endif
+    return 1;
+}
+
+static void End(Canvas *c) {
+#ifdef _WIN32
+    SelectObject(c->src, c->old);
+    DeleteDC(c->src);
+    TkWinReleaseDrawableDC(c->d, c->dst, &c->dcs);
+#else
+    if (c->scaled) {
+        XTransform id = {{{XDoubleToFixed(1), 0, 0}, {0, XDoubleToFixed(1), 0},
+                          {0, 0, XDoubleToFixed(1)}}};
+        XRenderSetPictureTransform(c->dpy, c->p->pict, &id);
+    }
+    XRenderFreePicture(c->dpy, c->dst);
+#endif
+}
+
+/* source rectangle (sx,sy,sw,sh) onto (dx,dy,dw,dh), scaled */
+static void Piece(Canvas *c, int dx, int dy, int dw, int dh,
+                  int sx, int sy, int sw, int sh) {
+#ifdef _WIN32
+    BLENDFUNCTION bf = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+    if (c->p->alpha) AlphaBlend(c->dst, dx, dy, dw, dh, c->src, sx, sy, sw, sh, bf);
+    else if (dw == sw && dh == sh) BitBlt(c->dst, dx, dy, dw, dh, c->src, sx, sy, SRCCOPY);
+    else StretchBlt(c->dst, dx, dy, dw, dh, c->src, sx, sy, sw, sh, SRCCOPY);
+#else
+    int op = c->p->alpha ? PictOpOver : PictOpSrc;
+    if (dw == sw && dh == sh) {
+        if (c->scaled) {
+            XTransform id = {{{XDoubleToFixed(1), 0, 0}, {0, XDoubleToFixed(1), 0},
+                              {0, 0, XDoubleToFixed(1)}}};
+            XRenderSetPictureTransform(c->dpy, c->p->pict, &id);
+            c->scaled = 0;
+        }
+        XRenderComposite(c->dpy, op, c->p->pict, None, c->dst,
+                         sx, sy, 0, 0, dx, dy, dw, dh);
+    } else {
+        /* the transform maps destination-space pixels (0..dw) of the
+         * composite to source pixels sx + i*sw/dw */
+        double fx = (double) sw / dw, fy = (double) sh / dh;
+        XTransform t = {{{XDoubleToFixed(fx), 0, XDoubleToFixed(sx)},
+                         {0, XDoubleToFixed(fy), XDoubleToFixed(sy)},
+                         {0, 0, XDoubleToFixed(1)}}};
+        XRenderSetPictureTransform(c->dpy, c->p->pict, &t);
+        XRenderSetPictureFilter(c->dpy, c->p->pict, FilterNearest, NULL, 0);
+        c->scaled = 1;
+        XRenderComposite(c->dpy, op, c->p->pict, None, c->dst,
+                         0, 0, 0, 0, dx, dy, dw, dh);
+    }
+#endif
+}
+
+/* one band of the source onto the target: stretched or tiled */
+static void Blit(Canvas *c, int dx, int dy, int dw, int dh,
+                 int sx, int sy, int sw, int sh, int stretch) {
+    int x, y;
+    if (dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0) return;
+    if (stretch || (dw == sw && dh == sh)) {
+        Piece(c, dx, dy, dw, dh, sx, sy, sw, sh);
+        return;
+    }
+    for (y = 0; y < dh; y += sh) {
+        int h = dh - y < sh ? dh - y : sh;
+        for (x = 0; x < dw; x += sw) {
+            int w = dw - x < sw ? dw - x : sw;
+            Piece(c, dx + x, dy + y, w, h, sx, sy, w, h);
+        }
+    }
+}
+
+/* ---------------------------------------------------------- element */
+
+typedef struct {
+    Tcl_Size n;             /* number of (spec, pic) pairs, [0] = default */
+    Ttk_StateSpec *specs;
+    Pic **pics;
+    Ttk_Padding border, padding;
+    Ttk_Sticky sticky;
+    int width, height;      /* natural size; -1 = image size */
+    int stretch;
+} Nine;
+
+typedef struct { Tcl_Obj *dummy; } NineRecord;   /* no per-widget options */
+static Ttk_ElementOptionSpec NineOptions[] = { { NULL, TK_OPTION_BOOLEAN, 0, NULL } };
+
+static Pic *NinePick(Nine *n, Ttk_State state) {
+    Tcl_Size i;
+    for (i = 1; i < n->n; i++) {
+        Ttk_StateSpec *s = &n->specs[i];
+        if ((state & s->onbits) == s->onbits && (state & s->offbits) == 0) return n->pics[i];
+    }
+    return n->pics[0];
+}
+
+static void NineSize(void *cd, void *rec, Tk_Window tkwin, int *wPtr, int *hPtr,
+                     Ttk_Padding *padPtr) {
+    Nine *n = (Nine *) cd;
+    Pic *p = n->pics[0];
+    (void) rec;
+    if (!p->valid) PicLoad(p, tkwin);
+    *wPtr = n->width >= 0 ? n->width : (p->valid ? p->w : 0);
+    *hPtr = n->height >= 0 ? n->height : (p->valid ? p->h : 0);
+    *padPtr = n->padding;
+}
+
+static void NineDraw(void *cd, void *rec, Tk_Window tkwin, Drawable d,
+                     Ttk_Box b, Ttk_State state) {
+    Nine *n = (Nine *) cd;
+    Pic *p = NinePick(n, state);
+    Canvas c;
+    int l, t, r, bo, W, H, cw, ch, BW, BH, CW, CH;
+    (void) rec;
+    if (!p->valid && !PicLoad(p, tkwin)) return;
+    if (n->sticky != TTK_FILL_BOTH) {
+        b = Ttk_StickBox(b, p->w, p->h, n->sticky);
+    }
+    W = p->w; H = p->h;
+    l = n->border.left; t = n->border.top; r = n->border.right; bo = n->border.bottom;
+    if (l + r > W) { l = W / 2; r = W - l; }
+    if (t + bo > H) { t = H / 2; bo = H - t; }
+    BW = b.width; BH = b.height;
+    if (l + r > BW) { l = BW / 2; r = BW - l; }   /* target smaller than borders */
+    if (t + bo > BH) { t = BH / 2; bo = BH - t; }
+    cw = W - n->border.left - n->border.right; ch = H - n->border.top - n->border.bottom;
+    CW = BW - l - r; CH = BH - t - bo;
+
+    if (!Begin(&c, tkwin, d, p)) return;
+    {
+        int sxl = 0, sxc = n->border.left, sxr = W - n->border.right;
+        int syt = 0, syc = n->border.top, syb = H - n->border.bottom;
+        int dx0 = b.x, dxc = b.x + l, dxr = b.x + BW - r;
+        int dy0 = b.y, dyc = b.y + t, dyb = b.y + BH - bo;
+        /* corners */
+        Blit(&c, dx0, dy0, l, t, sxl, syt, l, t, 1);
+        Blit(&c, dxr, dy0, r, t, sxr, syt, r, t, 1);
+        Blit(&c, dx0, dyb, l, bo, sxl, syb, l, bo, 1);
+        Blit(&c, dxr, dyb, r, bo, sxr, syb, r, bo, 1);
+        /* edges */
+        Blit(&c, dxc, dy0, CW, t, sxc, syt, cw, t, n->stretch);
+        Blit(&c, dxc, dyb, CW, bo, sxc, syb, cw, bo, n->stretch);
+        Blit(&c, dx0, dyc, l, CH, sxl, syc, l, ch, n->stretch);
+        Blit(&c, dxr, dyc, r, CH, sxr, syc, r, ch, n->stretch);
+        /* centre */
+        Blit(&c, dxc, dyc, CW, CH, sxc, syc, cw, ch, n->stretch);
+    }
+    End(&c);
+}
+
+static Ttk_ElementSpec NineSpec = {
+    TK_STYLE_VERSION_2, sizeof(NineRecord), NineOptions, NineSize, NineDraw
+};
+
+static void NineFree(void *cd) {
+    Nine *n = (Nine *) cd;
+    ckfree((char *) n->specs);
+    ckfree((char *) n->pics);
+    ckfree((char *) n);
+}
+
+static int NineFactory(Tcl_Interp *interp, void *cd, Ttk_Theme theme,
+                       const char *name, Tcl_Size objc, Tcl_Obj *const objv[]) {
+    Nine *n;
+    Tcl_Size len, i;
+    Tcl_Obj **items;
+    int havePad = 0;
+    static const char *opts[] = { "-border", "-padding", "-sticky", "-width",
+                                  "-height", "-stretch", NULL };
+    (void) cd;
+    if (objc < 1) {
+        Tcl_SetObjResult(interp, Tcl_NewStringObj("msnine: missing image spec", -1));
+        return TCL_ERROR;
+    }
+    if (Tcl_ListObjGetElements(interp, objv[0], &len, &items) != TCL_OK) return TCL_ERROR;
+    if (len < 1 || len % 2 == 0) {
+        Tcl_SetObjResult(interp, Tcl_NewStringObj("msnine: image spec must be {image ?state image ...?}", -1));
+        return TCL_ERROR;
+    }
+    n = (Nine *) ckalloc(sizeof(Nine));
+    memset(n, 0, sizeof *n);
+    n->n = 1 + (len - 1) / 2;
+    n->specs = (Ttk_StateSpec *) ckalloc(sizeof(Ttk_StateSpec) * n->n);
+    n->pics = (Pic **) ckalloc(sizeof(Pic *) * n->n);
+    memset(n->specs, 0, sizeof(Ttk_StateSpec) * n->n);
+    n->pics[0] = PicGet(interp, Tcl_GetString(items[0]));
+    for (i = 1; i < n->n; i++) {
+        if (Ttk_GetStateSpecFromObj(interp, items[2 * i - 1], &n->specs[i]) != TCL_OK) goto err;
+        n->pics[i] = PicGet(interp, Tcl_GetString(items[2 * i]));
+    }
+    n->sticky = TTK_FILL_BOTH;
+    n->width = n->height = -1;
+    n->stretch = 0;
+    for (i = 1; i + 1 < objc; i += 2) {
+        int idx;
+        if (Tcl_GetIndexFromObj(interp, objv[i], opts, "option", 0, &idx) != TCL_OK) goto err;
+        switch (idx) {
+        case 0: if (Ttk_GetBorderFromObj(interp, objv[i + 1], &n->border) != TCL_OK) goto err; break;
+        case 1: if (Ttk_GetPaddingFromObj(interp, NULL, objv[i + 1], &n->padding) != TCL_OK) goto err;
+                havePad = 1; break;
+        case 2: if (Ttk_GetStickyFromObj(interp, objv[i + 1], &n->sticky) != TCL_OK) goto err; break;
+        case 3: if (Tcl_GetIntFromObj(interp, objv[i + 1], &n->width) != TCL_OK) goto err; break;
+        case 4: if (Tcl_GetIntFromObj(interp, objv[i + 1], &n->height) != TCL_OK) goto err; break;
+        case 5: if (Tcl_GetBooleanFromObj(interp, objv[i + 1], &n->stretch) != TCL_OK) goto err; break;
+        }
+    }
+    if (i < objc) {
+        Tcl_SetObjResult(interp, Tcl_NewStringObj("msnine: option without value", -1));
+        goto err;
+    }
+    if (!havePad) n->padding = n->border;
+    if (!Ttk_RegisterElement(interp, theme, name, &NineSpec, n)) goto err;
+    Ttk_RegisterCleanup(interp, n, NineFree);
+    return TCL_OK;
+err:
+    NineFree(n);
+    return TCL_ERROR;
+}
+
+/* ---------------------------------------------------------- init */
+
+DLLEXPORT int Msnine_Init(Tcl_Interp *interp) {
+    if (!Tcl_InitStubs(interp, "8.6-", 0)) return TCL_ERROR;
+    if (!Tk_InitStubs(interp, "8.6-", 0)) return TCL_ERROR;
+    if (!Ttk_InitStubs(interp)) return TCL_ERROR;
+#ifndef _WIN32
+    {
+        int ev, er;
+        if (!XRenderQueryExtension(Tk_Display(Tk_MainWindow(interp)), &ev, &er)) {
+            Tcl_SetObjResult(interp, Tcl_NewStringObj("msnine: no XRender", -1));
+            return TCL_ERROR;
+        }
+    }
+#endif
+    Ttk_RegisterElementFactory(interp, "msnine", NineFactory, NULL);
+    return Tcl_PkgProvide(interp, "msnine", "0.1");
+}
