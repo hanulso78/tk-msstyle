@@ -178,6 +178,17 @@ proc msstyles::stretch::Fit {w} {
         Restore $w $base
         return
     }
+    # A ttk widget used as a container (the file dialog's icon list puts
+    # a canvas and a scrollbar inside a ttk::entry) gets its size from its
+    # children.  Changing its style makes it request its own size again,
+    # the children's size wins back later, the toplevel resizes, and the
+    # next fit changes the style again: an endless <Configure> loop.
+    # Leave such widgets tiled.
+    if {[llength [pack slaves $w]] || [llength [grid slaves $w]]
+            || [llength [place slaves $w]]} {
+        Restore $w $base
+        return
+    }
     set W [winfo width $w]
     set H [winfo height $w]
     if {$W <= 1 || $H <= 1} return
