@@ -92,7 +92,8 @@ proc demo::LoadNow {f scheme} {
         .tb.scheme state [expr {[llength [msstyles::schemes $ms]] ? "!disabled" : "disabled"}]
         FillTree
         .status.l configure -text "[file tail $file] ([msstyles::format $ms]):\
-            [llength [msstyles::images $ms]] images, theme $theme, ${ms_ms} ms"
+            [llength [msstyles::images $ms]] images, theme $theme, ${ms_ms} ms,\
+            Tk [info patchlevel], [expr {$msstyles::theme::native ? "native msnine" : "Tcl drawing"}]"
         RebuildSchemeMenu
         msstyles::window::refresh .
     }

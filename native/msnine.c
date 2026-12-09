@@ -493,9 +493,49 @@ static LRESULT CALLBACK FrameHookProc(int code, WPARAM wp, LPARAM lp) {
 /* the menu's show animation renders it with WM_PRINT, whose frame part
  * is drawn where the RET hook cannot follow; WM_PRINTCLIENT comes right
  * after it on the same DC, so paint the frame there (in window coords) */
+/* Menu windows (#32768) are subclassed while a bar menu is up, so the
+ * frame is painted right after Windows paints it (WM_NCPAINT, WM_PRINT
+ * for the show animation): message hooks never see those returning. */
+static const char *subProp = "msnine.menuproc";
+
+static LRESULT CALLBACK MenuSubProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    WNDPROC old = (WNDPROC) GetPropA(hwnd, subProp);
+    LRESULT r;
+    if (!old) return DefWindowProcW(hwnd, msg, wp, lp);
+    if (msg == WM_NCDESTROY) {
+        SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR) old);
+        RemovePropA(hwnd, subProp);
+        return CallWindowProcW(old, hwnd, msg, wp, lp);
+    }
+    r = CallWindowProcW(old, hwnd, msg, wp, lp);
+    if (msg == WM_NCPAINT || msg == WM_PAINT) {
+        PaintMenuFrame(hwnd, NULL);
+    } else if (msg == WM_PRINT && (lp & PRF_NONCLIENT)) {
+        PaintMenuFrame(hwnd, (HDC) wp);
+    }
+    return r;
+}
+
+static void SubclassMenu(HWND hwnd) {
+    LONG_PTR old;
+    if (GetPropA(hwnd, subProp)) return;
+    old = GetWindowLongPtrW(hwnd, GWLP_WNDPROC);
+    if (!old) return;
+    SetPropA(hwnd, subProp, (HANDLE) old);
+    if (!SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR) MenuSubProc)) {
+        RemovePropA(hwnd, subProp);
+    }
+}
+
 static LRESULT CALLBACK PrintHookProc(int code, WPARAM wp, LPARAM lp) {
     if (code == HC_ACTION) {
         CWPSTRUCT *c = (CWPSTRUCT *) lp;
+        {
+            char cls[16];
+            if (GetClassNameA(c->hwnd, cls, sizeof cls) && strcmp(cls, "#32768") == 0) {
+                SubclassMenu(c->hwnd);
+            }
+        }
         if (c->message == WM_PRINTCLIENT) {
             char cls[16];
             if (GetClassNameA(c->hwnd, cls, sizeof cls) && strcmp(cls, "#32768") == 0) {
