@@ -1,6 +1,3 @@
-# Test .msstyles files are Microsoft / third-party works: never commit them.
-testdata/
-*.msstyles
 shots/
 
 # build output

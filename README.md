@@ -46,16 +46,16 @@ msstyles::schemes $ms                           ;# normalblue normalhomestead ..
 set ms [msstyles::open luna.msstyles -scheme normalhomestead]
 ```
 
-## Where to get .msstyles files
+## Style files
 
-No style files are included. Windows ships some in `C:\Windows\Resources\Themes`, and many more are shared online, for example:
+`testdata/` holds the 26 styles used for testing (Luna, Royale, Zune, Windows 7 / 10 / 11, Vista Aero, SH-Dark, Aero ports and more). Windows also ships some in `C:\Windows\Resources\Themes`, and many more are shared online, for example:
 
-* [listumps/wine_themes](https://github.com/listumps/wine_themes) — Luna, Royale, Zune, ...
-* [abart27/MsstylesArchive](https://github.com/abart27/MsstylesArchive) — Windows 7 / 10 / 11
-* [X-Rubick/SH-Dark](https://github.com/X-Rubick/SH-Dark) — a dark style
-* [vaporvance/aero10](https://github.com/vaporvance/aero10), [Sand216/Aero11](https://github.com/Sand216/Aero11) — Aero ports
+* [listumps/wine_themes](https://github.com/listumps/wine_themes)
+* [abart27/MsstylesArchive](https://github.com/abart27/MsstylesArchive)
+* [X-Rubick/SH-Dark](https://github.com/X-Rubick/SH-Dark)
+* [vaporvance/aero10](https://github.com/vaporvance/aero10), [Sand216/Aero11](https://github.com/Sand216/Aero11)
 
-Put them in a `testdata/` folder and the demo lists them.
+The demo lists every style in `testdata/`.
 
 ## Demo and tools
 
@@ -125,4 +125,4 @@ Inhak Min ([@hanulso78](https://github.com/hanulso78))
 
 ## License
 
-MIT — see [LICENSE](LICENSE). Visual style files belong to their authors and are not part of this project.
+MIT — see [LICENSE](LICENSE). The MIT license covers the code only; the style files in `testdata/` belong to their respective authors.
