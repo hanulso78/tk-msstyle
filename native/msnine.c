@@ -446,7 +446,7 @@ err:
 static HHOOK menuHook = NULL;
 static int *menuBoxes = NULL;
 static int menuNBoxes = 0, menuHit = -1;
-static HHOOK frameHook = NULL;
+static HHOOK frameHook = NULL, printHook = NULL;
 static COLORREF frameBg, frameBorder;
 
 /* paint the non-client frame of a popup menu window (class #32768) */
@@ -475,7 +475,7 @@ static void PaintMenuFrame(HWND hwnd, HDC given) {
 static LRESULT CALLBACK FrameHookProc(int code, WPARAM wp, LPARAM lp) {
     if (code == HC_ACTION) {
         CWPRETSTRUCT *c = (CWPRETSTRUCT *) lp;
-        if (c->message == WM_NCPAINT || c->message == WM_PRINT
+        if (c->message == WM_NCPAINT || c->message == WM_PRINT || c->message == WM_PAINT
                 || c->message == WM_WINDOWPOSCHANGED) {
             char cls[16];
             if (GetClassNameA(c->hwnd, cls, sizeof cls) && strcmp(cls, "#32768") == 0) {
@@ -488,6 +488,38 @@ static LRESULT CALLBACK FrameHookProc(int code, WPARAM wp, LPARAM lp) {
         }
     }
     return CallNextHookEx(frameHook, code, wp, lp);
+}
+
+/* the menu's show animation renders it with WM_PRINT, whose frame part
+ * is drawn where the RET hook cannot follow; WM_PRINTCLIENT comes right
+ * after it on the same DC, so paint the frame there (in window coords) */
+static LRESULT CALLBACK PrintHookProc(int code, WPARAM wp, LPARAM lp) {
+    if (code == HC_ACTION) {
+        CWPSTRUCT *c = (CWPSTRUCT *) lp;
+        if (c->message == WM_PRINTCLIENT) {
+            char cls[16];
+            if (GetClassNameA(c->hwnd, cls, sizeof cls) && strcmp(cls, "#32768") == 0) {
+                HDC dc = (HDC) c->wParam;
+                RECT wr;
+                POINT org = { 0, 0 }, vp;
+                HRGN old = CreateRectRgn(0, 0, 0, 0);
+                int had;
+                GetWindowRect(c->hwnd, &wr);
+                ClientToScreen(c->hwnd, &org);
+                GetViewportOrgEx(dc, &vp);
+                had = GetClipRgn(dc, old);
+                SaveDC(dc);
+                /* viewport is at the client origin: move it to the window's */
+                SetViewportOrgEx(dc, vp.x - (org.x - wr.left), vp.y - (org.y - wr.top), NULL);
+                SelectClipRgn(dc, NULL);
+                PaintMenuFrame(c->hwnd, dc);
+                RestoreDC(dc, -1);
+                if (had == 1) SelectClipRgn(dc, old);
+                DeleteObject(old);
+            }
+        }
+    }
+    return CallNextHookEx(printHook, code, wp, lp);
 }
 
 static int GetColor(Tcl_Interp *interp, Tcl_Obj *o, COLORREF *c) {
@@ -523,6 +555,7 @@ static int MenuTrackCmd(ClientData cd, Tcl_Interp *interp, int objc, Tcl_Obj *co
     if (objc == 1) {
         if (menuHook) { UnhookWindowsHookEx(menuHook); menuHook = NULL; }
         if (frameHook) { UnhookWindowsHookEx(frameHook); frameHook = NULL; }
+        if (printHook) { UnhookWindowsHookEx(printHook); printHook = NULL; }
         if (menuBoxes) { ckfree((char *) menuBoxes); menuBoxes = NULL; }
         menuNBoxes = 0;
         Tcl_SetObjResult(interp, Tcl_NewIntObj(menuHit));
@@ -548,6 +581,10 @@ static int MenuTrackCmd(ClientData cd, Tcl_Interp *interp, int objc, Tcl_Obj *co
                     || GetColor(interp, objv[3], &frameBorder) != TCL_OK) return TCL_ERROR;
             if (!frameHook) {
                 frameHook = SetWindowsHookEx(WH_CALLWNDPROCRET, FrameHookProc, NULL,
+                                             GetCurrentThreadId());
+            }
+            if (!printHook) {
+                printHook = SetWindowsHookEx(WH_CALLWNDPROC, PrintHookProc, NULL,
                                              GetCurrentThreadId());
             }
         }
