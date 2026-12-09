@@ -185,14 +185,23 @@ See `examples/treectrl.tcl` for a complete example.
 
 ### Native drawing (msnine)
 
-`lib/msstyles` includes a small C library that draws the style's 9-slice frames with GDI (Windows) or XRender (X11) instead of ttk's image element. It is loaded automatically when one fits:
+`lib/msstyles` includes a small C library that draws the style's 9-slice frames with GDI (Windows) or XRender (X11) instead of ttk's image element. It is loaded automatically when one fits.
+
+Why it is needed: almost every widget in a style is a bitmap frame with fixed corners and a stretched middle. In pure Tcl the only way to draw one is ttk's `image` element with `-border`. Tk draws such an element as up to nine separate pieces, and tiles the edges and the centre instead of stretching them. Each piece is a separate trip through Tk's photo code. On Windows that means fetching a device context, blitting and releasing it again, and reading the window back for half-transparent pixels. tk-msstyle hides the tiling by making stretched copies of the frames per widget size, but the per-piece cost stays. Measured on Windows, a demo-sized window spends most of each resize step drawing frame pieces, so the result is about 3× slower than Tk's default theme. Tcl code cannot reach below that, because the cost is inside Tk. The library registers a ttk element type that converts each frame once into a native 32-bit bitmap. It then draws an element in at most nine native blend calls, stretched by the graphics system itself, so no per-size copies are needed either.
 
 | Platform | Tk 8.6 | Tk 9.0 |
 |---|---|---|
 | Windows x86-64 | `win32-x86_64/msnine86.dll` | `win32-x86_64/msnine90.dll` |
 | Linux x86-64 | `linux-x86_64/libmsnine86.so` | `linux-x86_64/libmsnine90.so` |
 
-On other platforms, or with `MSSTYLES_NATIVE=0` in the environment, everything works the same in Tcl. `msstyles::theme::native` tells which is in use. With it, resizing a window and switching themes is about 2–4 times faster on Windows; on Linux the gain is smaller (X11 already draws images quickly). Frames are always stretched then, so `msstyles::stretch::enable 0` has no effect.
+Demo window, one resize step (Tk 8.6):
+
+| | Tcl only | with msnine |
+|---|---|---|
+| Windows 10 | 53–87 ms | 20–30 ms |
+| Linux (X11) | 12–13 ms | 9 ms |
+
+The library is optional. On other platforms, or with `MSSTYLES_NATIVE=0` in the environment, everything works the same in Tcl. `msstyles::theme::native` tells which is in use. With it, resizing a window and switching themes is about 2–4 times faster on Windows; on Linux the gain is smaller (X11 already draws images quickly). Frames are always stretched then, so `msstyles::stretch::enable 0` has no effect.
 
 To rebuild: `native/build.sh` (MSYS2 mingw64 on Windows, gcc with the libX11/libXrender headers on Linux; see the script for the Tk header paths).
 
