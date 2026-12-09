@@ -712,6 +712,21 @@ proc msstyles::theme::Settings {ms} {
     ttk::style configure TEntry -padding 2
     ttk::style configure TCombobox -padding 2 -arrowsize 17
     ttk::style configure TSpinbox -padding 2
+    # combobox drop-down list: a 1 px outline in the list box border
+    # colour (the default theme's solid border takes the face colour)
+    set lbc ""
+    foreach {lcl lk} {listbox bordercolor combobox bordercolor sysmetrics windowframe} {
+        set lbc [msstyles::color [{*}$P $lcl "" "" $lk ""]]
+        if {$lbc ne ""} break
+    }
+    if {$lbc eq ""} { set lbc #646464 }
+    set lbf [msstyles::color [{*}$P listbox "" "" fillcolor ""]]
+    if {$lbf eq ""} { set lbf $lbc }
+    ttk::style element create ComboboxPopdownFrame.outline image \
+        [list [Box $lbc $lbf 1]] -border 1 -padding 1 -sticky nsew
+    ttk::style layout ComboboxPopdownFrame {
+        ComboboxPopdownFrame.outline -sticky nsew
+    }
 
     # ---- menubutton: push button face + combobox arrow glyph
     if {[Element $ms Menubutton.border button pushbutton -map pushbutton]} {
