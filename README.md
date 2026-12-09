@@ -83,7 +83,7 @@ set ms [msstyles::open luna.msstyles -scheme normalhomestead]
 
 The demo lists every style in `testdata/`.
 
-## Demo and tools
+## Demo
 
 ```
 wish demo.tcl                            # all ttk widgets; switch styles from the toolbar
@@ -136,7 +136,7 @@ $T element create r rect -fill [dict get $fill rect]
 $T element create t text -fill [dict get $fill text]
 ```
 
-See `examples/treectrl.tcl` for a complete example. `tools/build-treectrl.sh` builds tktreectrl for Tcl 8.6 and 9.0 with MSYS2.
+See `examples/treectrl.tcl` for a complete example.
 
 ## Limitations
 
