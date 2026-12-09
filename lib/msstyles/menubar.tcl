@@ -46,6 +46,9 @@ proc msstyles::menubar::refresh {w} {
         if {$type eq "cascade"} {
             ttk::menubutton $b {*}$opts -menu [$menu entrycget $i -menu] \
                 -direction below
+            if {[tk windowingsystem] eq "win32"} {
+                bind $b <Button-1> {msstyles::menubar::Post %W; break}
+            }
         } else {
             # a command right on the bar: a menubutton without a menu
             ttk::menubutton $b {*}$opts
@@ -70,9 +73,32 @@ proc msstyles::menubar::Post {b} {
     set menu [$b cget -menu]
     $b state pressed
     if {[tk windowingsystem] eq "win32"} {
-        # native menus: tk_popup returns when the menu is closed
-        ttk::menubutton::Popdown $b
+        # native menus: tk_popup returns when the menu is closed.  Tcl
+        # sees no events meanwhile; msnine (when loaded) watches the
+        # mouse in the menu loop and closes the menu when it moves onto
+        # another bar item, which is then opened like a native menu bar
+        set others {}
+        set track [expr {[llength [info commands ::msnine::menutrack]] > 0}]
+        if {$track} {
+            set boxes {}
+            foreach o [Items [winfo parent $b]] {
+                if {$o eq $b || [$o instate disabled] || [$o cget -menu] eq ""} continue
+                set x [winfo rootx $o]; set y [winfo rooty $o]
+                lappend others $o
+                lappend boxes $x $y [expr {$x + [winfo width $o]}] \
+                    [expr {$y + [winfo height $o]}]
+            }
+            msnine::menutrack $boxes
+        }
+        try {
+            ttk::menubutton::Popdown $b
+        } finally {
+            set hit [expr {$track ? [msnine::menutrack] : -1}]
+        }
         if {[winfo exists $b]} { $b state !pressed }
+        if {$hit >= 0} {
+            after idle [list msstyles::menubar::Post [lindex $others $hit]]
+        }
     } else {
         bind $menu <Unmap> [list apply {{b m} {
             if {[winfo exists $b]} { $b state !pressed }

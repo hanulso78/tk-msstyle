@@ -425,6 +425,75 @@ err:
     return TCL_ERROR;
 }
 
+#ifdef _WIN32
+/* ---------------------------------------------------------- menu bar
+ *
+ * A menu dropped from msstyles::menubar runs in Windows' modal menu loop
+ * (TrackPopupMenu), where Tcl services no events, so the bar cannot see
+ * the mouse move onto another item the way a native menu bar does.
+ *
+ *   msnine::menutrack {x0 y0 x1 y1 ...}   before posting: screen boxes of
+ *                                         the other bar items
+ *   msnine::menutrack                     after: index of the box the
+ *                                         mouse entered (the menu was then
+ *                                         closed), or -1
+ */
+
+static HHOOK menuHook = NULL;
+static int *menuBoxes = NULL;
+static int menuNBoxes = 0, menuHit = -1;
+
+static LRESULT CALLBACK MenuHookProc(int code, WPARAM wp, LPARAM lp) {
+    if (code == MSGF_MENU && menuHit < 0) {
+        MSG *m = (MSG *) lp;
+        if (m->message == WM_MOUSEMOVE || m->message == WM_NCMOUSEMOVE) {
+            POINT pt;
+            int i;
+            GetCursorPos(&pt);
+            for (i = 0; i < menuNBoxes; i++) {
+                int *b = menuBoxes + 4 * i;
+                if (pt.x >= b[0] && pt.x < b[2] && pt.y >= b[1] && pt.y < b[3]) {
+                    menuHit = i;
+                    EndMenu();
+                    break;
+                }
+            }
+        }
+    }
+    return CallNextHookEx(menuHook, code, wp, lp);
+}
+
+static int MenuTrackCmd(ClientData cd, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[]) {
+    (void) cd;
+    if (objc == 1) {
+        if (menuHook) { UnhookWindowsHookEx(menuHook); menuHook = NULL; }
+        if (menuBoxes) { ckfree((char *) menuBoxes); menuBoxes = NULL; }
+        menuNBoxes = 0;
+        Tcl_SetObjResult(interp, Tcl_NewIntObj(menuHit));
+        menuHit = -1;
+        return TCL_OK;
+    }
+    if (objc == 2) {
+        Tcl_Size n, i;
+        Tcl_Obj **v;
+        if (Tcl_ListObjGetElements(interp, objv[1], &n, &v) != TCL_OK) return TCL_ERROR;
+        if (menuBoxes) { ckfree((char *) menuBoxes); menuBoxes = NULL; }
+        menuNBoxes = (int) (n / 4);
+        menuBoxes = (int *) ckalloc(sizeof(int) * 4 * (menuNBoxes + 1));
+        for (i = 0; i < 4 * menuNBoxes; i++) {
+            if (Tcl_GetIntFromObj(interp, v[i], &menuBoxes[i]) != TCL_OK) return TCL_ERROR;
+        }
+        menuHit = -1;
+        if (!menuHook) {
+            menuHook = SetWindowsHookEx(WH_MSGFILTER, MenuHookProc, NULL, GetCurrentThreadId());
+        }
+        return TCL_OK;
+    }
+    Tcl_WrongNumArgs(interp, 1, objv, "?boxes?");
+    return TCL_ERROR;
+}
+#endif
+
 /* ---------------------------------------------------------- init */
 
 DLLEXPORT int Msnine_Init(Tcl_Interp *interp) {
@@ -441,5 +510,9 @@ DLLEXPORT int Msnine_Init(Tcl_Interp *interp) {
     }
 #endif
     Ttk_RegisterElementFactory(interp, "msnine", NineFactory, NULL);
+#ifdef _WIN32
+    Tcl_Eval(interp, "namespace eval ::msnine {}");
+    Tcl_CreateObjCommand(interp, "::msnine::menutrack", MenuTrackCmd, NULL, NULL);
+#endif
     return Tcl_PkgProvide(interp, "msnine", "0.1");
 }
