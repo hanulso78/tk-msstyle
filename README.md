@@ -23,6 +23,32 @@ tk-msstyle reads a `.msstyles` file — Luna, Royale, Zune, Windows 7, Windows 1
 |---|---|---|
 | ![tablelist](docs/screenshots/example_tablelist.png) | ![treectrl](docs/screenshots/example_treectrl.png) | ![demo treectrl](docs/screenshots/demo_luna_treectrl.png) |
 
+### More styles
+
+| Zune | Windows 10 | Windows 11 |
+|---|---|---|
+| ![Zune](docs/screenshots/demo_zune.png) | ![Windows 10](docs/screenshots/demo_windows_10.png) | ![Windows 11](docs/screenshots/demo_windows_11.png) |
+
+| Aero 11 (Vista) | Aero 11 (Seven, shiny) | aero10 (Seven) |
+|---|---|---|
+| ![Aero 11 (Vista)](docs/screenshots/demo_aero11_vista.png) | ![Aero 11 (Seven, shiny)](docs/screenshots/demo_aero11_seven_shiny.png) | ![aero10 (Seven)](docs/screenshots/demo_aero10p1_seven.png) |
+
+| Aerolite | Vibranium 11 | Aero 7-11 round |
+|---|---|---|
+| ![Aerolite](docs/screenshots/demo_aerolite_fix.png) | ![Vibranium 11](docs/screenshots/demo_vibranium11.png) | ![Aero 7-11 round](docs/screenshots/demo_aero7_11_round.png) |
+
+| Capriccio | Ambient | Human |
+|---|---|---|
+| ![Capriccio](docs/screenshots/demo_capriccio.png) | ![Ambient](docs/screenshots/demo_ambient.png) | ![Human](docs/screenshots/demo_human.png) |
+
+| Luna in Spaqua | Light | Wine Aero |
+|---|---|---|
+| ![Luna in Spaqua](docs/screenshots/demo_lunainspaqua.png) | ![Light](docs/screenshots/demo_light.png) | ![Wine Aero](docs/screenshots/demo_wine_aero.png) |
+
+### Resource viewer
+
+![viewer](docs/screenshots/viewer_luna.png)
+
 ## Getting started
 
 ```tcl
