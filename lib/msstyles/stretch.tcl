@@ -22,7 +22,9 @@ namespace eval msstyles::stretch {
     variable cache           ;# cache(theme,key) -> element / style name
     variable orig            ;# orig(widget) -> style before we replaced it
     variable seq 0
-    variable delay 150       ;# ms of stillness before refitting a resized widget
+    # ms of stillness before refitting a resized widget: longer than one
+    # redraw of a big window takes, or refits slip in while dragging
+    variable delay 400
     variable installed 0
     variable classes {TButton TCheckbutton TRadiobutton TMenubutton
                       TProgressbar TScrollbar TCombobox TEntry TSpinbox}
@@ -43,7 +45,7 @@ proc msstyles::stretch::Install {} {
         bind $c <Configure> {+msstyles::stretch::Schedule %W}
         # fit right away (not after idle): the widget then repaints once,
         # already with the new theme's stretched images
-        bind $c <<ThemeChanged>> {+msstyles::stretch::Run %W}
+        bind $c <<ThemeChanged>> {+msstyles::stretch::ThemeChanged %W}
         bind $c <Destroy> {+msstyles::stretch::Forget %W}
     }
 }
@@ -83,10 +85,23 @@ proc msstyles::stretch::Forget_theme {theme} {
     }
 }
 
+# ttk sends <<ThemeChanged>> to every widget not only when the theme is
+# switched but also after every new element or layout -- including the
+# ones Fit itself makes.  Refitting everything on those turned a quick
+# drag of the window edge into a cascade (each new size redefined styles,
+# which refitted every widget, which made more sizes) that kept Tk busy
+# for seconds.  Only a real theme switch needs an immediate refit.
+proc msstyles::stretch::ThemeChanged {w} {
+    variable seen
+    if {[info exists seen($w)] && $seen($w) eq [ttk::style theme use]} return
+    Run $w
+}
+
 proc msstyles::stretch::Forget {w} {
     variable orig
     variable pending
-    unset -nocomplain orig($w)
+    variable seen
+    unset -nocomplain orig($w) seen($w)
     if {[info exists pending($w)]} {
         after cancel $pending($w)
         unset pending($w)
@@ -270,7 +285,9 @@ proc msstyles::stretch::Fit {w} {
     variable seq
     variable eimgs
     variable selems
+    variable seen
     set theme [ttk::style theme use]
+    set seen($w) $theme
     set base [BaseStyle $w]
     if {!$enabled || [array names info $theme,*] eq ""} {
         Restore $w $base
