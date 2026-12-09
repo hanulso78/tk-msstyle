@@ -432,8 +432,12 @@ err:
  * (TrackPopupMenu), where Tcl services no events, so the bar cannot see
  * the mouse move onto another item the way a native menu bar does.
  *
- *   msnine::menutrack {x0 y0 x1 y1 ...}   before posting: screen boxes of
- *                                         the other bar items
+ *   msnine::menutrack {x0 y0 x1 y1 ...} ?bg border?
+ *                                         before posting: screen boxes of
+ *                                         the other bar items; with colours
+ *                                         (#rrggbb) the menus' frames are
+ *                                         painted in them instead of the
+ *                                         system's light 3D frame
  *   msnine::menutrack                     after: index of the box the
  *                                         mouse entered (the menu was then
  *                                         closed), or -1
@@ -442,6 +446,57 @@ err:
 static HHOOK menuHook = NULL;
 static int *menuBoxes = NULL;
 static int menuNBoxes = 0, menuHit = -1;
+static HHOOK frameHook = NULL;
+static COLORREF frameBg, frameBorder;
+
+/* paint the non-client frame of a popup menu window (class #32768) */
+static void PaintMenuFrame(HWND hwnd, HDC given) {
+    RECT wr, cr;
+    POINT org = { 0, 0 };
+    HDC dc = given ? given : GetWindowDC(hwnd);
+    HBRUSH bg, bo;
+    if (!dc) return;
+    GetWindowRect(hwnd, &wr);
+    GetClientRect(hwnd, &cr);
+    ClientToScreen(hwnd, &org);
+    OffsetRect(&cr, org.x - wr.left, org.y - wr.top);
+    OffsetRect(&wr, -wr.left, -wr.top);
+    SaveDC(dc);
+    ExcludeClipRect(dc, cr.left, cr.top, cr.right, cr.bottom);
+    bg = CreateSolidBrush(frameBg);
+    bo = CreateSolidBrush(frameBorder);
+    FillRect(dc, &wr, bg);
+    FrameRect(dc, &wr, bo);
+    DeleteObject(bg); DeleteObject(bo);
+    RestoreDC(dc, -1);
+    if (!given) ReleaseDC(hwnd, dc);
+}
+
+static LRESULT CALLBACK FrameHookProc(int code, WPARAM wp, LPARAM lp) {
+    if (code == HC_ACTION) {
+        CWPRETSTRUCT *c = (CWPRETSTRUCT *) lp;
+        if (c->message == WM_NCPAINT || c->message == WM_PRINT
+                || c->message == WM_WINDOWPOSCHANGED) {
+            char cls[16];
+            if (GetClassNameA(c->hwnd, cls, sizeof cls) && strcmp(cls, "#32768") == 0) {
+                if (c->message == WM_PRINT) {
+                    if (c->lParam & PRF_NONCLIENT) PaintMenuFrame(c->hwnd, (HDC) c->wParam);
+                } else {
+                    PaintMenuFrame(c->hwnd, NULL);
+                }
+            }
+        }
+    }
+    return CallNextHookEx(frameHook, code, wp, lp);
+}
+
+static int GetColor(Tcl_Interp *interp, Tcl_Obj *o, COLORREF *c) {
+    XColor *x = Tk_AllocColorFromObj(interp, Tk_MainWindow(interp), o);
+    if (!x) return TCL_ERROR;
+    *c = RGB(x->red >> 8, x->green >> 8, x->blue >> 8);
+    Tk_FreeColor(x);
+    return TCL_OK;
+}
 
 static LRESULT CALLBACK MenuHookProc(int code, WPARAM wp, LPARAM lp) {
     if (code == MSGF_MENU && menuHit < 0) {
@@ -467,13 +522,14 @@ static int MenuTrackCmd(ClientData cd, Tcl_Interp *interp, int objc, Tcl_Obj *co
     (void) cd;
     if (objc == 1) {
         if (menuHook) { UnhookWindowsHookEx(menuHook); menuHook = NULL; }
+        if (frameHook) { UnhookWindowsHookEx(frameHook); frameHook = NULL; }
         if (menuBoxes) { ckfree((char *) menuBoxes); menuBoxes = NULL; }
         menuNBoxes = 0;
         Tcl_SetObjResult(interp, Tcl_NewIntObj(menuHit));
         menuHit = -1;
         return TCL_OK;
     }
-    if (objc == 2) {
+    if (objc == 2 || objc == 4) {
         Tcl_Size n, i;
         Tcl_Obj **v;
         if (Tcl_ListObjGetElements(interp, objv[1], &n, &v) != TCL_OK) return TCL_ERROR;
@@ -487,9 +543,17 @@ static int MenuTrackCmd(ClientData cd, Tcl_Interp *interp, int objc, Tcl_Obj *co
         if (!menuHook) {
             menuHook = SetWindowsHookEx(WH_MSGFILTER, MenuHookProc, NULL, GetCurrentThreadId());
         }
+        if (objc == 4) {
+            if (GetColor(interp, objv[2], &frameBg) != TCL_OK
+                    || GetColor(interp, objv[3], &frameBorder) != TCL_OK) return TCL_ERROR;
+            if (!frameHook) {
+                frameHook = SetWindowsHookEx(WH_CALLWNDPROCRET, FrameHookProc, NULL,
+                                             GetCurrentThreadId());
+            }
+        }
         return TCL_OK;
     }
-    Tcl_WrongNumArgs(interp, 1, objv, "?boxes?");
+    Tcl_WrongNumArgs(interp, 1, objv, "?boxes ?bg border??");
     return TCL_ERROR;
 }
 #endif

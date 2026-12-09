@@ -106,6 +106,10 @@ proc demo::RebuildSchemeMenu {} {
         .mb.s add radiobutton -label $s -value $s -variable demo::schemeVar \
             -command [list demo::Load [msstyles::filename $ms] $s]
     }
+    # Vista+ styles have no colour schemes: nothing to open
+    .mb entryconfigure Scheme -state [expr {
+        [llength [msstyles::schemes $ms]] ? "normal" : "disabled"}]
+    if {[winfo exists .bar]} { msstyles::menubar::refresh .bar }
 }
 
 proc demo::FillTree {} {

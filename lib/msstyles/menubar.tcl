@@ -88,7 +88,15 @@ proc msstyles::menubar::Post {b} {
                 lappend boxes $x $y [expr {$x + [winfo width $o]}] \
                     [expr {$y + [winfo height $o]}]
             }
-            msnine::menutrack $boxes
+            # the menus' frames in the menu colours, not the system's
+            # light 3D frame (which shows on dark styles)
+            set bg [$menu cget -background]
+            lassign [winfo rgb $b $bg] r1 g1 b1
+            lassign [winfo rgb $b [$menu cget -foreground]] r2 g2 b2
+            set border [format #%02x%02x%02x {*}[lmap {x y} [list $r1 $r2 $g1 $g2 $b1 $b2] {
+                expr {int(($x * 0.7 + $y * 0.3) / 257)}
+            }]]
+            msnine::menutrack $boxes $bg $border
         }
         try {
             ttk::menubutton::Popdown $b
