@@ -109,7 +109,7 @@ wish examples/treectrl.tcl
 |---|---|
 | `msstyles::open FILE ?-scheme NAME?` | Open a style file. |
 | `msstyles::schemes MS` | Colour schemes of an XP style. |
-| `msstyles::theme::create MS` | Create a ttk theme; returns its name. |
+| `msstyles::theme::create MS ?-opaque BOOL?` | Create a ttk theme; returns its name. Elements that sit on the dialog face are pre-blended onto it so they draw faster; `-opaque 0` keeps their alpha (for widgets on other backgrounds). |
 | `msstyles::theme::use NAME` | Switch to a theme (and classic widgets) without flicker. |
 | `msstyles::theme::freeze SCRIPT` | Run SCRIPT while the windows are frozen, so they repaint once. |
 | `msstyles::theme::applyClassic ?W?` | Make classic Tk widgets follow the current theme. |

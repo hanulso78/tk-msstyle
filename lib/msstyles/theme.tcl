@@ -79,6 +79,7 @@ proc msstyles::theme::Element {ms elem class part args} {
     if {[dict get $o -extra] ne ""} {
         set spec [concat [lrange $spec 0 0] [dict get $o -extra] [lrange $spec 1 end]]
     }
+    set spec [Flatten $elem $spec]
     set f0 [lindex $spec 0]
     set fw [image width $f0]; set fh [image height $f0]
     set mh [dict get $o -maxheight]
@@ -172,6 +173,39 @@ proc msstyles::theme::Element {ms elem class part args} {
 # means thousands of draw calls per widget, which is very slow on Windows
 # (each photo draw with alpha is a separate blend).  Pre-tile the centre
 # to at least MIN px; the look is identical, the draw count drops.
+# Tk draws a photo that has partly transparent pixels by reading the
+# window back, blending every pixel and writing it again (on Windows a
+# GetDIBits/SetDIBits round trip per draw).  Most Vista+ frames have soft,
+# half transparent edges, which made redrawing (resizing a window) several
+# times slower.  Elements that always sit on the dialog face colour are
+# therefore composited onto that colour once, here: they look the same
+# there and draw with a plain copy.  Elements drawn over other elements
+# (scrollbar thumbs, arrows, the progress chunk, glyphs, the combobox
+# button) or on other backgrounds (menu bar, toolbars) keep their alpha.
+# theme::create -opaque 0 turns this off.
+namespace eval msstyles::theme { variable flatElems {
+    Button.button Checkbutton.indicator Radiobutton.indicator
+    Vertical.Scrollbar.trough Horizontal.Scrollbar.trough
+    Horizontal.Progressbar.trough Vertical.Progressbar.trough
+    Notebook.tab Notebook.client Treeheading.cell
+    Entry.field Spinbox.field Combobox.field Menubutton.border
+    Horizontal.Scale.trough Vertical.Scale.trough Labelframe.border
+}}
+proc msstyles::theme::Flatten {elem spec} {
+    variable flatColor
+    variable flatElems
+    if {$flatColor eq "" || $elem ni $flatElems} { return $spec }
+    lmap x $spec {
+        if {$x in [image names]} {
+            set w [image width $x]; set h [image height $x]
+            set n [image create photo -width $w -height $h]
+            $n put $flatColor -to 0 0 $w $h
+            $n copy $x -compositingrule overlay
+            set n
+        } else { set x }
+    }
+}
+
 proc msstyles::theme::Expand {img l t r b {min 48} {ex 1} {ey 1}} {
     set w [image width $img]
     set h [image height $img]
@@ -260,7 +294,8 @@ proc msstyles::theme::Box {bc fc bs} {
 }
 
 proc msstyles::theme::create {ms args} {
-    set o [dict merge {-name msstyles -parent default} $args]
+    set o [dict merge {-name msstyles -parent default -opaque 1} $args]
+    variable opaque [expr {!![dict get $o -opaque]}]
     # ttk elements cannot be redefined or deleted, so loading another
     # style (or colour scheme) creates a fresh theme: msstyles, msstyles2 ...
     set base [dict get $o -name]
@@ -496,6 +531,8 @@ proc msstyles::theme::Settings {ms} {
         if {$c($k) eq ""} { set c($k) [msstyles::color $v] }
     }
     set face $c(btnface); set hl $c(highlight); set hlt $c(highlighttext)
+    variable opaque
+    variable flatColor [expr {$opaque ? $face : ""}]
     set gray $c(graytext); set win $c(window)
     set fg $c(btntext); set wfg $c(windowtext)
     set font [Font $ms]
