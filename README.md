@@ -119,6 +119,10 @@ See `examples/treectrl.tcl` for a complete example. `tools/build-treectrl.sh` bu
 * The treeview expand/collapse mark uses Tk's own triangle.
 * The native Windows menu bar keeps the system colours.
 
+## Author
+
+Inhak Min ([@hanulso78](https://github.com/hanulso78))
+
 ## License
 
 MIT — see [LICENSE](LICENSE). Visual style files belong to their authors and are not part of this project.
