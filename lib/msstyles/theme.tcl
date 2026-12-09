@@ -562,8 +562,11 @@ proc msstyles::theme::Settings {ms} {
     ttk::style configure TRadiobutton -padding 2
 
     # ---- scrollbars
-    Element $ms Vertical.Scrollbar.trough scrollbar uppertrackvert -map track
-    Element $ms Horizontal.Scrollbar.trough scrollbar uppertrackhorz -map track
+    # (-padding 0: the trough is the background of the arrows and the
+    # thumb; its sizing margins made it pad them by up to 13 px, so the
+    # scrollbar came out wider than the style's ScrollbarWidth)
+    Element $ms Vertical.Scrollbar.trough scrollbar uppertrackvert -map track -padding 0
+    Element $ms Horizontal.Scrollbar.trough scrollbar uppertrackhorz -map track -padding 0
     Element $ms Vertical.Scrollbar.thumb scrollbar thumbbtnvert -map thumb
     Element $ms Horizontal.Scrollbar.thumb scrollbar thumbbtnhorz -map thumb
     # Child elements are named *.thumb / *.uparrow ... so that the stock
