@@ -99,24 +99,27 @@ proc msstyles::stretch::Forget {w} {
 # (and, on Windows, GDI bitmaps: 10000 per process) until Tk died with
 # "Fail to allocate bitmap".  The ttk elements stay (they cannot be
 # deleted) but no longer hold any pixels.
-#   use(w)            -> {theme stylekey} the widget shows
+#   use(w)            -> {theme stylekey W H} the widget shows, fitted to WxH
 #   srefs(theme,sk)   -> number of widgets showing that style
 #   selems(theme,sk)  -> element keys the style uses
 #   erefs(theme,ek)   -> number of shown styles using that element
 #   eimgs(theme,ek)   -> photos made for that element
-proc msstyles::stretch::Use {w theme skey} {
+proc msstyles::stretch::Use {w theme skey W H} {
     variable use
     variable srefs
     variable selems
     variable erefs
-    if {[info exists use($w)] && $use($w) eq [list $theme $skey]} return
+    if {[info exists use($w)] && [lrange $use($w) 0 1] eq [list $theme $skey]} {
+        set use($w) [list $theme $skey $W $H]
+        return
+    }
     # count the new style first: it may share elements with the old one,
     # whose photos must then survive the release
     if {[incr srefs($theme,$skey)] == 1} {
         foreach ek $selems($theme,$skey) { incr erefs($theme,$ek) }
     }
     Release $w
-    set use($w) [list $theme $skey]
+    set use($w) [list $theme $skey $W $H]
 }
 
 proc msstyles::stretch::Release {w} {
@@ -156,6 +159,16 @@ proc msstyles::stretch::Schedule {w} {
             set pending($w) [after idle [list msstyles::stretch::Run $w]]
         }
         return
+    }
+    # the exact-size (unsliced) frames are wrong at any other size:
+    # until the refit, show the sliced twins, which follow the size
+    lassign $use($w) theme skey fw fh
+    if {[winfo width $w] != $fw || [winfo height $w] != $fh} {
+        variable cache
+        if {[info exists cache($theme,$skey)]} {
+            set sstyle [lindex $cache($theme,$skey) 1]
+            if {[$w cget -style] ne $sstyle} { $w configure -style $sstyle }
+        }
     }
     if {[info exists pending($w)]} { after cancel $pending($w) }
     set pending($w) [after $delay [list msstyles::stretch::Run $w]]
@@ -279,6 +292,7 @@ proc msstyles::stretch::Fit {w} {
     if {$W <= 1 || $H <= 1} return
     set layout [ttk::style layout $base]
     set map {}
+    set smap {}
     set ekeys {}
     foreach e [Elements $layout] {
         if {![info exists info($theme,$e)]
@@ -291,21 +305,45 @@ proc msstyles::stretch::Fit {w} {
         if {$bw < 1 || $bh < 1} continue
         set key elem,$e,${bw}x$bh
         if {![info exists cache($theme,$key)]} {
-            set name msfit[incr seq].$e
+            set n [incr seq]
             set made {}
+            set exact 1
             set spec [lmap x [dict get $d spec] {
                 if {$x in [image names]} {
-                    set n [Scale9 $x {*}[dict get $d border] $bw $bh]
-                    if {$n ne $x} { lappend made $n }
-                    set n
+                    set i [Scale9 $x {*}[dict get $d border] $bw $bh]
+                    if {$i ne $x} { lappend made $i }
+                    if {[image width $i] != $bw || [image height $i] != $bh} {
+                        set exact 0
+                    }
+                    set i
                 } else { set x }
             }]
+            set opts [dict get $d opts]
+            # the sliced twin: shown while the widget is being resized
+            set sname msfit${n}s.$e
             ttk::style theme settings $theme [list \
-                ttk::style element create $name image $spec {*}[dict get $d opts]]
-            set cache($theme,$key) $name
+                ttk::style element create $sname image $spec {*}$opts]
+            # ttk draws an image element with -border as up to nine
+            # pieces (more where it tiles), one blit each, and on Windows
+            # that is most of the cost of redrawing a themed window.  A
+            # frame made for exactly this box needs no slicing: one blit.
+            # (-padding defaults to -border, so keep it explicitly.)
+            set name $sname
+            if {$exact} {
+                set name msfit$n.$e
+                if {![dict exists $opts -padding]} {
+                    dict set opts -padding [dict get $d border]
+                }
+                dict set opts -border 0
+                ttk::style theme settings $theme [list \
+                    ttk::style element create $name image $spec {*}$opts]
+            }
+            set cache($theme,$key) [list $name $sname]
             set eimgs($theme,$key) $made
         }
-        dict set map $e $cache($theme,$key)
+        lassign $cache($theme,$key) name sname
+        dict set map $e $name
+        dict set smap $e $sname
         lappend ekeys $key
     }
     if {![dict size $map]} {
@@ -314,15 +352,20 @@ proc msstyles::stretch::Fit {w} {
     }
     set key style,$base,$map
     if {![info exists cache($theme,$key)]} {
-        set style msfit[incr seq].$base
+        set n [incr seq]
+        set style msfit$n.$base
+        set sstyle msfit${n}s.$base
         ttk::style theme settings $theme [list \
             ttk::style layout $style [MapLayout $layout $map]]
-        set cache($theme,$key) $style
+        ttk::style theme settings $theme [list \
+            ttk::style layout $sstyle [MapLayout $layout $smap]]
+        set cache($theme,$key) [list $style $sstyle]
         set selems($theme,$key) $ekeys
     }
-    Use $w $theme $key
-    if {[$w cget -style] ne $cache($theme,$key)} {
-        $w configure -style $cache($theme,$key)
+    Use $w $theme $key $W $H
+    set style [lindex $cache($theme,$key) 0]
+    if {[$w cget -style] ne $style} {
+        $w configure -style $style
     }
 }
 
