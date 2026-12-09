@@ -843,9 +843,14 @@ proc msstyles::theme::Settings {ms} {
         -padding {7 3} -anchor center -relief flat
     ttk::style map Menubar.TMenubutton -foreground [list disabled $gray]
     if {![Element $ms Menubar.item menu 8 -map combo]} {
-        # no bar item image: flat highlight (XP flat menus, aerolite)
-        ttk::style element create Menubar.item image [image create photo -width 1 -height 1] \
-            -sticky nswe
+        # no bar item image: flat highlight (XP flat menus, aerolite).
+        # No item element at all: an empty 1x1 image here was tiled
+        # pixel by pixel over the whole item, 50-70 ms per hover.
+        ttk::style layout Menubar.TMenubutton {
+            Menubar.fill -sticky nswe -children {
+                Menubutton.padding -sticky nswe -children {Menubutton.label -sticky nswe}
+            }
+        }
         if {$barhl eq ""} { set barhl $hl }
         ttk::style map Menubar.TMenubutton -background [list \
             {pressed !disabled} $barhl {active !disabled} $barhl] \
