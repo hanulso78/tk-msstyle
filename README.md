@@ -14,6 +14,8 @@ tk-msstyle reads a `.msstyles` file — Luna, Royale, Zune, Windows 7, Windows 1
 
 ## Screenshots
 
+The demo with the themed title bar (View → Themed title bar):
+
 | Luna (XP) | Royale (XP) | Windows 7 |
 |---|---|---|
 | ![Luna](docs/screenshots/demo_luna.png) | ![Royale](docs/screenshots/demo_royale.png) | ![Windows 7](docs/screenshots/demo_windows7.png) |
