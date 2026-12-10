@@ -845,6 +845,66 @@ static int MoveCmd(ClientData cd, Tcl_Interp *interp, int objc,
     SendMessageW(hwnd, WM_SYSCOMMAND, SC_MOVE | HTCAPTION, 0);
     return TCL_OK;
 }
+
+/*
+ * msnine::shape TOPLEVEL INSETS
+ *   Cuts the rounded top corners of TOPLEVEL with a window region:
+ *   INSETS is {left right left right ...}, the pixels to cut from each
+ *   end of the top rows.  An empty list removes the region.  (A colour
+ *   key, wm attributes -transparentcolor, makes the window layered, and
+ *   a layered window is slow to drag.)
+ */
+static int ShapeCmd(ClientData cd, Tcl_Interp *interp, int objc,
+                    Tcl_Obj *const objv[]) {
+    Tk_Window tkwin;
+    HWND hwnd, parent;
+    RECT wr;
+    HRGN rgn = NULL;
+    Tcl_Size n, i;
+    Tcl_Obj **v;
+    (void)cd;
+    if (objc != 3) {
+        Tcl_WrongNumArgs(interp, 1, objv, "toplevel insets");
+        return TCL_ERROR;
+    }
+    tkwin = Tk_NameToWindow(interp, Tcl_GetString(objv[1]),
+                            Tk_MainWindow(interp));
+    if (tkwin == NULL) return TCL_ERROR;
+    if (Tcl_ListObjGetElements(interp, objv[2], &n, &v) != TCL_OK) return TCL_ERROR;
+    Tk_MakeWindowExist(tkwin);
+    hwnd = Tk_GetHWND(Tk_WindowId(tkwin));
+    parent = GetParent(hwnd);
+    if (parent != NULL) hwnd = parent;
+    if (n > 0) {
+        int w;
+        GetWindowRect(hwnd, &wr);
+        w = wr.right - wr.left;
+        /* the height is left open: the region follows the window down */
+        rgn = CreateRectRgn(0, 0, w, 32000);
+        for (i = 0; i + 1 < n; i += 2) {
+            int l, r, y = (int) (i / 2);
+            HRGN cut;
+            if (Tcl_GetIntFromObj(interp, v[i], &l) != TCL_OK
+                    || Tcl_GetIntFromObj(interp, v[i + 1], &r) != TCL_OK) {
+                DeleteObject(rgn);
+                return TCL_ERROR;
+            }
+            if (l > 0) {
+                cut = CreateRectRgn(0, y, l, y + 1);
+                CombineRgn(rgn, rgn, cut, RGN_DIFF);
+                DeleteObject(cut);
+            }
+            if (r > 0) {
+                cut = CreateRectRgn(w - r, y, w, y + 1);
+                CombineRgn(rgn, rgn, cut, RGN_DIFF);
+                DeleteObject(cut);
+            }
+        }
+    }
+    /* the system owns the region from here on */
+    SetWindowRgn(hwnd, rgn, TRUE);
+    return TCL_OK;
+}
 #endif
 
 /* ---------------------------------------------------------- init */
@@ -867,6 +927,7 @@ DLLEXPORT int Msnine_Init(Tcl_Interp *interp) {
     Tcl_Eval(interp, "namespace eval ::msnine {}");
     Tcl_CreateObjCommand(interp, "::msnine::menutrack", MenuTrackCmd, NULL, NULL);
     Tcl_CreateObjCommand(interp, "::msnine::move", MoveCmd, NULL, NULL);
+    Tcl_CreateObjCommand(interp, "::msnine::shape", ShapeCmd, NULL, NULL);
 #endif
     return Tcl_PkgProvide(interp, "msnine", "0.1");
 }

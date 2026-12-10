@@ -306,12 +306,14 @@ proc msstyles::window::Paint {top ms c name index ww hh} {
     # evenly: its stretchable rows are often just the keyed-out top edge
     if {$name eq "caption"} { set t 0; set b 0 }
     set img [msstyles::stretch::Scale9 $f $l $t $r $b $ww $hh]
-    if {$name eq "caption" && [info exists W($top,key)] && $W($top,key) ne ""} {
+    if {$name eq "caption" && (([info exists W($top,key)] && $W($top,key) ne "")
+            || $W($top,round))} {
         if {$img eq $f} {
             set img [image create photo]
             $img copy $f
         }
         HardCorners $img $ww $hh
+        if {$W($top,round)} { set W($top,insets) [Insets $img $ww $hh] }
     }
     if {$img ne $f} { lappend W($top,imgs) $img }
     $c create image 0 0 -anchor nw -image $img -tags bg
@@ -322,6 +324,22 @@ proc msstyles::window::Paint {top ms c name index ww hh} {
 # Vista+.  The window keys out one colour, so a half-transparent pixel
 # would show blended with it: make each corner pixel either fully
 # transparent or opaque.
+# The transparent pixels at both ends of the caption's top rows, as
+# {left right left right ...} for msnine::shape.
+proc msstyles::window::Insets {img ww hh} {
+    set out {}
+    set n [expr {min(round(12 * [msstyles::dpi] / 96.0), $hh, $ww / 2)}]
+    for {set y 0} {$y < $n} {incr y} {
+        set l 0
+        while {$l < $ww / 2 && [$img transparency get $l $y]} { incr l }
+        set r 0
+        while {$r < $ww / 2 && [$img transparency get [expr {$ww - 1 - $r}] $y]} { incr r }
+        if {$l == 0 && $r == 0} break
+        lappend out $l $r
+    }
+    return $out
+}
+
 proc msstyles::window::HardCorners {img ww hh} {
     set n [expr {min(round(12 * [msstyles::dpi] / 96.0), $hh, $ww / 2)}]
     for {set y 0} {$y < $n} {incr y} {
@@ -386,8 +404,19 @@ proc msstyles::window::Redraw {top} {
         $c configure -background $face
     }
     # captions have rounded top corners (XP keyed out with magenta,
-    # Vista+ alpha): on Windows let the desktop show through there
-    if {[tk windowingsystem] eq "win32"} {
+    # Vista+ alpha): on Windows let the desktop show through there.
+    # With msnine the corners are cut off with a window region; else
+    # with a colour key, which makes the window layered, and a layered
+    # window trails the cursor when dragged.
+    set W($top,round) 0
+    if {[tk windowingsystem] eq "win32"
+            && [llength [info commands ::msnine::shape]]} {
+        set W($top,round) 1
+        if {[info exists W($top,key)] && $W($top,key) ne ""} {
+            set W($top,key) ""
+            catch {wm attributes $top -transparentcolor ""}
+        }
+    } elseif {[tk windowingsystem] eq "win32"} {
         set key "#ff00fe"
         $cap configure -background $key
         # changing it re-layers the whole window: only when it differs
@@ -399,7 +428,11 @@ proc msstyles::window::Redraw {top} {
 
     set cw [winfo width $cap]
     if {$cw < 2} { set cw [winfo reqwidth $top] }
+    set W($top,insets) {}
     Paint $top $ms $cap caption $idx $cw $ch
+    if {$W($top,round)} {
+        ::msnine::shape $top [expr {$W($top,max) ? {} : $W($top,insets)}]
+    }
     set ih [winfo height $W($top,left)]
     Paint $top $ms $W($top,left) frameleft $idx $lw $ih
     Paint $top $ms $W($top,right) frameright $idx $rw $ih
