@@ -278,14 +278,18 @@ proc msstyles::partimage {ms class part {which imagefile}} {
         set trans {255 0 255}
     }
     set count [prop $ms $class $part "" imagecount 1]
-    if {$S(format) eq "xp"} {
-        set img [photo $ms [ResName $file] -transparent $trans]
-    } else {
-        set img [photo $ms $file]
-        if {[vsclass::islite $ms $class $part $which]} {
-            set img [Composed $ms $img $count]
+    # a bitmap the ini names but the file lacks (X-Port2's graphite
+    # schemes): no image, as if the part were not there
+    if {[catch {
+        if {$S(format) eq "xp"} {
+            set img [photo $ms [ResName $file] -transparent $trans]
+        } else {
+            set img [photo $ms $file]
+            if {[vsclass::islite $ms $class $part $which]} {
+                set img [Composed $ms $img $count]
+            }
         }
-    }
+    }]} { return {} }
     if {$which eq "glyphimagefile" || [string match imagefile? $which]} {
         # glyph strips share ImageCount with the background
     }
@@ -362,7 +366,8 @@ proc msstyles::Simplified {ms class part} {
             set y1 [expr {$y0 + $fh}]
             # alpha 0 = nothing drawn (e.g. a flat toolbar button)
             if {[lindex $fc 3] ne "0"} {
-                $img put [::format #%02x%02x%02x {*}[lrange $fc 0 2]] -to $l [expr {$y0 + $t}]                     [expr {$fw - $r}] [expr {$y1 - $b}]
+                $img put [::format #%02x%02x%02x {*}[lrange $fc 0 2]] -to $l [expr {$y0 + $t}] \
+                    [expr {$fw - $r}] [expr {$y1 - $b}]
             }
             if {[lindex $bc 3] ne "0"} {
                 set c [::format #%02x%02x%02x {*}[lrange $bc 0 2]]
@@ -392,7 +397,8 @@ proc msstyles::Composed {ms img count} {
     for {set i 0} {$i < $count} {incr i} {
         set y [expr {$i * $fh}]
         $out copy $img -from 0 $y $w [expr {$y + $h}] -to 0 [expr {$i * $h}]
-        $out copy $img -from 0 [expr {$y + $h}] $w [expr {$y + 2*$h}]             -to 0 [expr {$i * $h}] -compositingrule overlay
+        $out copy $img -from 0 [expr {$y + $h}] $w [expr {$y + 2*$h}] \
+            -to 0 [expr {$i * $h}] -compositingrule overlay
     }
     dict set S(photos) $key $out
     return $out

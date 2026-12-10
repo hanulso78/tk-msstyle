@@ -95,6 +95,12 @@ proc msstyles::theme::Element {ms elem class part args} {
             set sm [list $t $b $l $r]
         }
     }
+    # glyphs (arrows drawn over a button): only their drawn part counts;
+    # Windows centres a glyph in the button and never grows the button
+    # for it (X-Port2 graphite: a blank 15x32 glyph made 64 px spin buttons)
+    if {[string match *glyph.* $elem]} {
+        set spec [TrimGlyphs $spec]
+    }
     # BorderOnly = true: only the frame is drawn, the centre is left to
     # whatever is behind (Vibe's groupbox centre is lighter than the
     # dialog face, so every widget in a labelframe sat on a grey box)
@@ -324,6 +330,46 @@ proc msstyles::theme::Expand {img l t r b {min 48} {ex 1} {ey 1}} {
 }
 
 # Copy of IMG cut down to height H: top T rows, middle filler, bottom B rows
+# Frames of SPEC cut down to the box of their drawn pixels, the same
+# amount on both sides (so the glyph stays centred); all frames alike.
+proc msstyles::theme::TrimGlyphs {spec} {
+    set imgs [lmap x $spec { if {$x in [image names]} { set x } else continue }]
+    if {![llength $imgs]} { return $spec }
+    set w [image width [lindex $imgs 0]]
+    set h [image height [lindex $imgs 0]]
+    set x0 $w; set y0 $h; set x1 -1; set y1 -1
+    foreach i $imgs {
+        if {[image width $i] != $w || [image height $i] != $h} { return $spec }
+        for {set y 0} {$y < $h} {incr y} {
+            for {set x 0} {$x < $w} {incr x} {
+                if {![$i transparency get $x $y]} {
+                    if {$x < $x0} { set x0 $x }
+                    if {$x > $x1} { set x1 $x }
+                    if {$y < $y0} { set y0 $y }
+                    if {$y > $y1} { set y1 $y }
+                }
+            }
+        }
+    }
+    if {$x1 < 0} {
+        # nothing drawn (a blank glyph): 1x1 transparent
+        set n [image create photo -width 1 -height 1]
+        $n transparency set 0 0 1
+        return [lmap x $spec { expr {$x in $imgs ? $n : $x} }]
+    }
+    set dx [expr {min($x0, $w - 1 - $x1)}]
+    set dy [expr {min($y0, $h - 1 - $y1)}]
+    if {$dx == 0 && $dy == 0} { return $spec }
+    set map {}
+    foreach i $imgs {
+        set n [image create photo -width [expr {$w - 2*$dx}] -height [expr {$h - 2*$dy}]]
+        $n copy $i -from $dx $dy [expr {$w - $dx}] [expr {$h - $dy}] -to 0 0 \
+            -compositingrule set
+        dict set map $i $n
+    }
+    return [lmap x $spec { expr {[dict exists $map $x] ? [dict get $map $x] : $x} }]
+}
+
 # Copy of IMG with only the border bands (sizing margins), centre clear.
 # IMG mirrored on its diagonal (x <-> y).
 proc msstyles::theme::Transpose {img} {
@@ -397,7 +443,8 @@ proc msstyles::theme::BorderFill {ms elem class part {statecolors {}} {minbs 1} 
         set spec [linsert $spec 1 $state [Box $b2 $f2 $bs]]
     }
     ttk::style element create $elem image $spec -border $bs -sticky nsew \
-        -padding $pad -width [expr {max(2*$bs + 1, $size eq "" ? 0 : $size)}]         -height [expr {max(2*$bs + 1, $size eq "" ? 0 : $size)}]
+        -padding $pad -width [expr {max(2*$bs + 1, $size eq "" ? 0 : $size)}] \
+        -height [expr {max(2*$bs + 1, $size eq "" ? 0 : $size)}]
 }
 
 proc msstyles::theme::Box {bc fc bs} {
@@ -492,7 +539,15 @@ proc msstyles::theme::TablelistDefaults {name} {
         set tree white$pct
     }
     set font [ttk::style lookup . -font {} TkDefaultFont]
-    array set td [list         -background $field -foreground $fieldfg -disabledforeground $gray         -stripebackground "" -selectbackground $sel -selectforeground $selfg         -selectborderwidth 0 -font $font -labelfont $font         -labelbackground $face -labeldeactivatedBg $face         -labeldisabledBg $face -labelactiveBg $face -labelpressedBg $face         -labelforeground $fg -labeldisabledFg $gray -labelactiveFg $fg         -labelpressedFg $fg -labelborderwidth 0 -labelpady 1         -arrowcolor $fg -arrowstyle $arrow -treestyle $tree]
+    array set td [list \
+        -background $field -foreground $fieldfg -disabledforeground $gray \
+        -stripebackground "" -selectbackground $sel -selectforeground $selfg \
+        -selectborderwidth 0 -font $font -labelfont $font \
+        -labelbackground $face -labeldeactivatedBg $face \
+        -labeldisabledBg $face -labelactiveBg $face -labelpressedBg $face \
+        -labelforeground $fg -labeldisabledFg $gray -labelactiveFg $fg \
+        -labelpressedFg $fg -labelborderwidth 0 -labelpady 1 \
+        -arrowcolor $fg -arrowstyle $arrow -treestyle $tree]
 }
 
 # A stripe colour for alternating rows (tablelist -stripebackground,
@@ -596,7 +651,8 @@ proc msstyles::theme::delete {name} {
     }
     variable tablelist
     variable handle
-    unset -nocomplain colors($name) roThemes($name) tablelist($name)         handle($name)
+    unset -nocomplain colors($name) roThemes($name) tablelist($name) \
+        handle($name)
     catch {rename ::tablelist::${name}Theme ""}
     catch {font delete msstylesFont_$name}
     catch {font delete msstylesMenuFont_$name}
@@ -677,7 +733,8 @@ proc msstyles::theme::MenuColors {ms face fg hl hlt} {
         if {$afg eq ""} { set afg $mfg }
     }
     if {$abg eq ""} { set abg $hl }
-    return [list menubg $bg menufg $mfg menuabg $abg menuafg $afg menusep [MenuSeparator $ms $bg]         menuhot [MenuHotFrame $ms]]
+    return [list menubg $bg menufg $mfg menuabg $abg menuafg $afg menusep [MenuSeparator $ms $bg] \
+        menuhot [MenuHotFrame $ms]]
 }
 
 # The hot item image of Vista+ styles (MENU part 14) has a border Tk's
@@ -816,14 +873,15 @@ proc msstyles::theme::Settings {ms} {
     # (-padding 0: the trough is the background of the arrows and the
     # thumb; its sizing margins made it pad them by up to 13 px, so the
     # scrollbar came out wider than the style's ScrollbarWidth)
-    # (-fit: the shaft and thumb bitmaps may be wider than the
-    # ScrollbarWidth, e.g. 30 px in Vibe; Windows stretches them to it)
+    # (-width/-height/-fit: exactly ScrollbarWidth/Height; the shaft and
+    # thumb bitmaps may be wider (30 px in Vibe) or narrower (X-Port2
+    # extralarge: 15 px bitmaps, 19 px metric); Windows stretches them)
     set sw [{*}$P sysmetrics "" "" scrollbarwidth 17]
     set sh [{*}$P sysmetrics "" "" scrollbarheight $sw]
     Element $ms Vertical.Scrollbar.trough scrollbar uppertrackvert -map track -padding 0 \
-        -fit [list $sw ""]
+        -width $sw -fit [list $sw ""]
     Element $ms Horizontal.Scrollbar.trough scrollbar uppertrackhorz -map track -padding 0 \
-        -fit [list "" $sh]
+        -height $sh -fit [list "" $sh]
     Element $ms Vertical.Scrollbar.thumb scrollbar thumbbtnvert -map thumb -fit [list $sw ""]
     Element $ms Horizontal.Scrollbar.thumb scrollbar thumbbtnhorz -map thumb -fit [list "" $sh]
     # Child elements are named *.thumb / *.uparrow ... so that the stock
@@ -841,7 +899,7 @@ proc msstyles::theme::Settings {ms} {
         # (ScrollbarWidth x ScrollbarHeight, like SM_CXVSCROLL/SM_CYVSCROLL:
         # Plasticaa's arrow bitmaps are taller)
         Element $ms $e scrollbar arrowbtn -map thumb -base $base -padding 0 \
-            -fit [list $sw $sh]
+            -width $sw -height $sh -fit [list $sw $sh]
         dict set glyph $e {}
         if {$glyphKey ne "" && [Element $ms sbglyph.$e scrollbar arrowbtn \
                 -which $glyphKey -map thumb -base $base -truesize 1]} {
@@ -899,7 +957,8 @@ proc msstyles::theme::Settings {ms} {
     # tab height = text + element padding + style padding; the selected
     # tab is drawn 2 px higher and 1 px lower (covers the pane's top edge)
     set th [expr {[font metrics $font -linespace] + 8}]
-    if {[Element $ms Notebook.tab tab toptabitem -map tab -padding {6 2 6 2}             -prescale [list [expr {$th + 3}] $th]]} {
+    if {[Element $ms Notebook.tab tab toptabitem -map tab -padding {6 2 6 2} \
+            -prescale [list [expr {$th + 3}] $th]]} {
         ttk::style configure TNotebook.Tab -padding {6 2}
         ttk::style map TNotebook.Tab -expand {selected {2 2 2 1}}
     }
@@ -960,7 +1019,9 @@ proc msstyles::theme::Settings {ms} {
     }
     # colours for classic Tk widgets (see applyClassic)
     variable colors
-    set colors($::msstyles::stretch::building) [dict create         face $face fg $fg field [expr {$efill ne "" ? $efill : $win}]         fieldfg $etc sel $hl selfg $hlt gray $gray font $font {*}[MenuColors $ms $face $fg $hl $hlt] {*}$menum]
+    set colors($::msstyles::stretch::building) [dict create \
+        face $face fg $fg field [expr {$efill ne "" ? $efill : $win}] \
+        fieldfg $etc sel $hl selfg $hlt gray $gray font $font {*}[MenuColors $ms $face $fg $hl $hlt] {*}$menum]
     # Vista+: DropDownButtonRight is the button inside the field (its
     # normal frame is empty: only the arrow shows until hot/pressed).
     # A read-only combobox is one big button (ComboBox.Readonly), so its
@@ -1175,10 +1236,21 @@ proc msstyles::theme::applyClassic {{w .}} {
         variable entryFont $font
         ApplyEntryFont $w
     }
-    set field_opts [list -background $field -foreground $fieldfg         -selectbackground $sel -selectforeground $selfg         -insertbackground $fieldfg -highlightbackground $face         -highlightcolor $sel -disabledforeground $gray]
-    set face_opts [list -background $face -foreground $fg         -highlightbackground $face -activebackground $face         -activeforeground $fg -disabledforeground $gray]
+    set field_opts [list -background $field -foreground $fieldfg \
+        -selectbackground $sel -selectforeground $selfg \
+        -insertbackground $fieldfg -highlightbackground $face \
+        -highlightcolor $sel -disabledforeground $gray]
+    set face_opts [list -background $face -foreground $fg \
+        -highlightbackground $face -activebackground $face \
+        -activeforeground $fg -disabledforeground $gray]
     # option database: priority above widgetDefault, below user settings
-    foreach {cls opts} [list Listbox $field_opts Text $field_opts             Entry $field_opts Spinbox $field_opts Canvas [list -background $field]             Frame [list -background $face] Toplevel [list -background $face]             Label $face_opts Button $face_opts Checkbutton $face_opts             Radiobutton $face_opts Scale $face_opts Labelframe $face_opts             Menu [list -background $menubg -foreground $menufg -activebackground $menuabg                       -activeforeground $menuafg -disabledforeground $gray -selectcolor $menufg -font $menufont]] {
+    foreach {cls opts} [list Listbox $field_opts Text $field_opts \
+            Entry $field_opts Spinbox $field_opts Canvas [list -background $field] \
+            Frame [list -background $face] Toplevel [list -background $face] \
+            Label $face_opts Button $face_opts Checkbutton $face_opts \
+            Radiobutton $face_opts Scale $face_opts Labelframe $face_opts \
+            Menu [list -background $menubg -foreground $menufg -activebackground $menuabg \
+                      -activeforeground $menuafg -disabledforeground $gray -selectcolor $menufg -font $menufont]] {
         foreach {opt val} $opts {
             set name [string range $opt 1 end]
             # option names are camelCase

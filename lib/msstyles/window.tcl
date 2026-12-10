@@ -275,7 +275,8 @@ proc msstyles::window::Thin {ms name f} {
         set prev $c; set run [list $i]
     }
     if {[llength $keep] == $n} { set thin($f) $f; return $f }
-    set t [image create photo -width [expr {$horiz ? $w : [llength $keep]}]         -height [expr {$horiz ? [llength $keep] : $h}]]
+    set t [image create photo -width [expr {$horiz ? $w : [llength $keep]}] \
+        -height [expr {$horiz ? [llength $keep] : $h}]]
     set j 0
     foreach i $keep {
         if {$horiz} {
@@ -443,7 +444,8 @@ proc msstyles::window::Redraw {top} {
         set W($top,box,$tag) [list $x $y [expr {$x + $bw}] [expr {$y + $bht}]]
         set W($top,part,$tag) $name
         $cap create image $x $y -anchor nw -tags [list btn bg$tag]
-        $cap create image [expr {$x + $bw / 2}] [expr {$y + $bht / 2}]             -anchor center -tags [list btn gl$tag]
+        $cap create image [expr {$x + $bw / 2}] [expr {$y + $bht / 2}] \
+            -anchor center -tags [list btn gl$tag]
         ButtonSet $top $ms $tag
         set x [expr {$x - ($vista ? 0 : 2)}]
     }
