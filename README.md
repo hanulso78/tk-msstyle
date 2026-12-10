@@ -101,7 +101,7 @@ set ms [msstyles::open luna.msstyles -scheme normalhomestead]
 
 ## Style files
 
-`testdata/` holds the 26 styles used for testing (Luna, Royale, Zune, Windows 7 / 10 / 11, Vista Aero, SH-Dark, Aero ports and more). Windows also ships some in `C:\Windows\Resources\Themes`, and many more are shared online, for example:
+`testdata/` holds the 29 styles used for testing (Luna, Royale, Zune, Windows 7 / 10 / 11, Vista Aero, SH-Dark, Aero ports, Plasticaa, Vibe, X-Port2 and more). Windows also ships some in `C:\Windows\Resources\Themes`, and many more are shared online, for example:
 
 * [listumps/wine_themes](https://github.com/listumps/wine_themes)
 * [abart27/MsstylesArchive](https://github.com/abart27/MsstylesArchive)
@@ -191,6 +191,8 @@ Other toplevels are decorated the same way, one call each, or all at once:
 msstyles::window::auto 1 -icon $icon   ;# every toplevel created from now on
 ```
 
+The title text follows the style: it stays inside the caption's text margins (clear of decorations drawn into the caption bitmap), is aligned left, centred or right as the style says, and gets the style's text shadow. Rounded top corners are cut with a window region, and once a drag on the title bar has moved a few pixels Windows moves the window itself, so it follows the pointer exactly (both with msnine).
+
 `auto` decorates each new toplevel when it is first shown, after your code has filled it (it never shows the system frame). A window with `wm transient` set is treated as a dialog: only a close button, no taskbar entry, and it hides and comes back with its master when that is minimised. `wm resizable $w 0 0` removes the maximise button and the sizing edges. Widgets added to a decorated window later go into its client frame, which `msstyles::window::decorate $w` returns again. `tk_messageBox` and the file dialogs are native Windows dialogs and keep the system look.
 
 ### High DPI
@@ -199,9 +201,13 @@ Windows 7 – 11 styles contain checkboxes, radio buttons, tree marks and arrows
 
 ![Windows 10 at 150 %](docs/screenshots/dpi150_windows10.png)
 
+### Tree expand/collapse marks
+
+`ttk::treeview`, tablelist and tktreectrl draw the style's own expand/collapse glyphs (+/- boxes on XP, triangles on Vista and later). For `ttk::treeview` this needs msnine: the treeview keeps an item's open state where a ttk image element cannot see it, so without the library it keeps Tk's own mark in the text colour.
+
 ### tablelist
 
-Nothing to do: tablelist picks up the theme by itself.
+Nothing to do: tablelist picks up the theme by itself. Load tablelist before `msstyles::theme::create`, so the theme can register its expand/collapse icons as a tablelist tree style; loaded later, tablelist uses its closest built-in Windows tree style.
 
 ### tktreectrl
 
@@ -220,7 +226,7 @@ See `examples/treectrl.tcl` for a complete example.
 
 `lib/msstyles` includes a small C library that draws the style's 9-slice frames with GDI (Windows) or XRender (X11) instead of ttk's image element. It is loaded automatically when one fits.
 
-Why it is needed: almost every widget in a style is a bitmap frame with fixed corners and a stretched middle. In pure Tcl the only way to draw one is ttk's `image` element with `-border`. Tk draws such an element as up to nine separate pieces, and tiles the edges and the centre instead of stretching them. Each piece is a separate trip through Tk's photo code. On Windows that means fetching a device context, blitting and releasing it again, and reading the window back for half-transparent pixels. tk-msstyle hides the tiling by making stretched copies of the frames per widget size, but the per-piece cost stays. Measured on Windows, a demo-sized window spends most of each resize step drawing frame pieces, so the result is about 3× slower than Tk's default theme. Tcl code cannot reach below that, because the cost is inside Tk. The library registers a ttk element type that converts each frame once into a native 32-bit bitmap. It then draws an element in at most nine native blend calls, stretched by the graphics system itself, so no per-size copies are needed either.
+Why it is needed: almost every widget in a style is a bitmap frame with fixed corners and a stretched middle. In pure Tcl the only way to draw one is ttk's `image` element with `-border`. Tk draws such an element as up to nine separate pieces, and tiles the edges and the centre instead of stretching them. Each piece is a separate trip through Tk's photo code. On Windows that means fetching a device context, blitting and releasing it again, and reading the window back for half-transparent pixels. tk-msstyle hides the tiling by making stretched copies of the frames per widget size, but the per-piece cost stays. Measured on Windows, a demo-sized window spends most of each resize step drawing frame pieces, so the result is about 3× slower than Tk's default theme. Tcl code cannot reach below that, because the cost is inside Tk. The library registers a ttk element type that converts each frame once into a native 32-bit bitmap. It then draws an element in at most nine native blend calls, stretched by the graphics system itself, so no per-size copies are needed either. The library also draws the treeview's expand/collapse glyph, and on Windows it handles a few things of the themed title bar and menus that Tcl cannot reach (window region, window move, menu frames).
 
 | Platform | Tk 8.6 | Tk 9.0 |
 |---|---|---|
@@ -242,7 +248,7 @@ To rebuild: `native/build.sh` (MSYS2 mingw64 on Windows, gcc with the libX11/lib
 
 * Decorated windows don't get Windows' snap layouts or Aero Snap.
 * Parts with no DPI variants in the style (scrollbars, slider thumbs) are drawn at their 96 DPI size.
-* The treeview expand/collapse mark uses Tk's own triangle.
+* Without msnine, the `ttk::treeview` expand/collapse mark is Tk's own triangle.
 * Menus that drop down from the themed menu bar are still native Windows menus: without msnine their frame and separators keep the system's light 3D look, and popup menus outside the menu bar always do.
 
 ## Author
