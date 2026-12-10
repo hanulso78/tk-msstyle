@@ -12,10 +12,21 @@
 # and minimising itself.  A hidden helper toplevel keeps the window's entry
 # in the Windows taskbar and in Alt+Tab.  Optional: windows that are not
 # decorated keep the normal system frame.
+#
+# Dialogs ("wm transient" set when decorated) get only a close button and
+# no taskbar entry, and hide with their master when it is minimised.  A
+# window with "wm resizable $top 0 0" gets no maximise button and no
+# sizing edges.
+#
+#   msstyles::window::auto 1 ?-icon images?
+#
+# decorates every toplevel created from then on, when it is first shown.
 
 namespace eval msstyles::window {
     variable W        ;# per-window state: W($top,key)
     variable proxies 0
+    variable autoOn 0      ;# decorate new toplevels (see auto)
+    variable autoArgs {}
     # Vista+ themes number the Window parts (XP names them)
     variable partnum {caption 1 frameleft 7 frameright 8 framebottom 9
         minbutton 15 maxbutton 17 closebutton 18 restorebutton 21}
@@ -30,14 +41,17 @@ proc msstyles::window::decorate {top args} {
     }
     set p [expr {$top eq "." ? "" : $top}]
     set client [ttk::frame $p.__msclient]
-    canvas $p.__mscap -highlightthickness 0 -borderwidth 0
-    canvas $p.__msleft -highlightthickness 0 -borderwidth 0 -cursor sb_h_double_arrow
-    canvas $p.__msright -highlightthickness 0 -borderwidth 0 -cursor sb_h_double_arrow
-    canvas $p.__msbottom -highlightthickness 0 -borderwidth 0 -cursor sb_v_double_arrow
+    # small requested sizes: the client sets the window size (a canvas
+    # asks for 10x7 cm by default)
+    canvas $p.__mscap -highlightthickness 0 -borderwidth 0 -width 1 -height 1
+    canvas $p.__msleft -highlightthickness 0 -borderwidth 0 -cursor sb_h_double_arrow -width 1 -height 1
+    canvas $p.__msright -highlightthickness 0 -borderwidth 0 -cursor sb_h_double_arrow -width 1 -height 1
+    canvas $p.__msbottom -highlightthickness 0 -borderwidth 0 -cursor sb_v_double_arrow -width 1 -height 1
     array set W [list $top,client $client $top,cap $p.__mscap $top,left $p.__msleft \
         $top,right $p.__msright $top,bottom $p.__msbottom $top,active 1 \
         $top,max 0 $top,imgs {} $top,hot "" $top,down "" $top,min 0 \
-        $top,icon {} $top,iconimgs {}]
+        $top,icon {} $top,iconimgs {} $top,proxy "" \
+        $top,dialog [expr {[wm transient $top] ne ""}]]
 
     # move what the toplevel already manages into the client frame
     foreach w [pack slaves $top] {
@@ -92,18 +106,20 @@ proc msstyles::window::decorate {top args} {
     bind $top <FocusIn> {+msstyles::window::Activation [winfo toplevel %W]}
     bind $top <FocusOut> {+msstyles::window::Activation [winfo toplevel %W]}
 
-    # taskbar / Alt+Tab stand-in
-    set proxy .__msproxy[incr proxies]
-    toplevel $proxy -width 1 -height 1
-    wm title $proxy [wm title $top]
-    catch {wm attributes $proxy -alpha 0.0}
-    wm geometry $proxy 1x1+-32000+-32000
-    set W($top,proxy) $proxy
-    set W($proxy,owner) $top
-    bind $proxy <FocusIn> [list msstyles::window::ProxyFocus $top]
-    bind $proxy <Map> [list msstyles::window::ProxyMap $top]
-    bind $proxy <Unmap> [list msstyles::window::ProxyUnmap $top]
-    wm protocol $proxy WM_DELETE_WINDOW [list msstyles::window::Close $top]
+    # taskbar / Alt+Tab stand-in (not for dialogs: they have no entry of
+    # their own, and stay with their master)
+    if {!$W($top,dialog)} {
+        set proxy [toplevel .__msproxy[incr proxies] -width 1 -height 1]
+        wm title $proxy [wm title $top]
+        catch {wm attributes $proxy -alpha 0.0}
+        wm geometry $proxy 1x1+-32000+-32000
+        set W($top,proxy) $proxy
+        set W($proxy,owner) $top
+        bind $proxy <FocusIn> [list msstyles::window::ProxyFocus $top]
+        bind $proxy <Map> [list msstyles::window::ProxyMap $top]
+        bind $proxy <Unmap> [list msstyles::window::ProxyUnmap $top]
+        wm protocol $proxy WM_DELETE_WINDOW [list msstyles::window::Close $top]
+    }
 
     # system menu: click on the icon or Alt+Space; Alt+F4 closes
     set W($top,sysmenu) [menu $p.__mssys -tearoff 0]
@@ -111,13 +127,18 @@ proc msstyles::window::decorate {top args} {
     bind $top <Alt-Key-space> [list msstyles::window::SysMenu $top]
     if {[dict exists $args -icon]} { icon $top {*}[dict get $args -icon] }
 
-    set geom [wm geometry $top]
-    wm withdraw $top
-    wm overrideredirect $top 1
-    Redraw $top
-    wm deiconify $top
-    if {[regexp {^\d+x\d+([-+]\d+[-+]\d+)$} $geom -> pos] && $pos ne "+0+0"} {
-        wm geometry $top $pos
+    if {[wm overrideredirect $top]} {
+        # made override-redirect before it was first shown (auto)
+        Redraw $top
+    } else {
+        set geom [wm geometry $top]
+        wm withdraw $top
+        wm overrideredirect $top 1
+        Redraw $top
+        wm deiconify $top
+        if {[regexp {^\d+x\d+([-+]\d+[-+]\d+)$} $geom -> pos] && $pos ne "+0+0"} {
+            wm geometry $top $pos
+        }
     }
     raise $top
     after idle [list focus -force $top]
@@ -129,6 +150,47 @@ proc msstyles::window::decorate {top args} {
 proc msstyles::window::refresh {top} {
     variable W
     if {[info exists W($top,cap)]} { Redraw $top }
+}
+
+# Decorate every toplevel created from now on (ON 1), or stop (ON 0).
+# ARGS are passed to decorate (-icon ...).  A new toplevel is made
+# override-redirect at once, so it never shows the system frame, and is
+# decorated when it is first mapped, after the program has filled it: its
+# widgets move into the client frame as with decorate.  Widgets packed or
+# gridded into it later go into [msstyles::window::decorate $top].
+# "." is not affected: decorate it yourself.
+proc msstyles::window::auto {{on ""} args} {
+    variable autoOn
+    variable autoArgs
+    if {$on eq ""} { return $autoOn }
+    set on [expr {!!$on}]
+    if {[llength $args]} { set autoArgs $args }
+    if {$on && !$autoOn} {
+        trace add execution toplevel leave msstyles::window::AutoNew
+    } elseif {!$on && $autoOn} {
+        trace remove execution toplevel leave msstyles::window::AutoNew
+    }
+    set autoOn $on
+}
+
+proc msstyles::window::AutoNew {cmd code result op} {
+    if {$code != 0} return
+    set top $result
+    if {![winfo exists $top] || [string match *.__ms* $top]
+            || [winfo class $top] eq "Menu"} return
+    # only where the style draws something
+    if {[Handle] eq ""} return
+    if {[catch {wm overrideredirect $top 1}]} return
+    bindtags $top [linsert [bindtags $top] 0 msstylesAuto]
+    bind msstylesAuto <Map> {msstyles::window::AutoMap %W}
+}
+
+proc msstyles::window::AutoMap {top} {
+    variable autoArgs
+    if {![winfo exists $top] || [winfo toplevel $top] ne $top} return
+    bindtags $top [lsearch -all -inline -not -exact [bindtags $top] msstylesAuto]
+    if {[info exists ::msstyles::window::W($top,client)]} return
+    decorate $top {*}$autoArgs
 }
 
 # Theme handle of the current ttk theme ("" if not an msstyles theme)
@@ -184,7 +246,7 @@ proc msstyles::window::Thin {ms name f} {
             set c [expr {$horiz
                 ? [msstyles::theme::PixelOn $f [expr {$w / 2}] $i #ff00ff]
                 : [msstyles::theme::PixelOn $f $i [expr {$h / 2}] #ff00ff]}]
-        } else { set c " " }
+        } else { set c end }
         if {$c eq $prev} { lappend run $i; continue }
         if {[llength $run] >= 3} { lappend keep [lindex $run 0] } else { lappend keep {*}$run }
         set prev $c; set run [list $i]
@@ -326,6 +388,7 @@ proc msstyles::window::Redraw {top} {
     set x [expr {$cw - $rw - 2}]
     set names [list closebutton [expr {$W($top,max) ? "restorebutton" : "maxbutton"}] minbutton]
     foreach name $names tag {close max min} {
+        if {$tag ni [Buttons $top]} { unset -nocomplain W($top,box,$tag); continue }
         unset -nocomplain W($top,box,$tag)
         set f [Frame $ms $name 0]
         if {$f eq ""} continue
@@ -393,6 +456,20 @@ proc msstyles::window::Redraw {top} {
     }
     $cap create text $tx [expr {$ch / 2 + 1}] -anchor w \
         -text $text -fill $fg -font $font -tags title
+}
+
+# Caption buttons TOP has: dialogs only close; no maximise unless the
+# window is resizable
+proc msstyles::window::Buttons {top} {
+    variable W
+    if {$W($top,dialog)} { return close }
+    if {[Resizable $top]} { return {close max min} }
+    return {close min}
+}
+
+proc msstyles::window::Resizable {top} {
+    lassign [wm resizable $top] rx ry
+    expr {$rx || $ry}
 }
 
 proc msstyles::window::Font {ms} {
@@ -559,7 +636,7 @@ proc msstyles::window::DoubleClick {top x y} {
     if {[OnIcon $top $x $y]} {
         # as in Windows: double-clicking the icon closes the window
         after idle [list msstyles::window::Close $top]
-    } elseif {[Hit $top $x $y] eq ""} {
+    } elseif {[Hit $top $x $y] eq "" && "max" in [Buttons $top]} {
         Maximize $top
     }
 }
@@ -579,7 +656,7 @@ proc msstyles::window::icon {top args} {
     set W($top,iconimgs) {}
     array unset W $top,iconcache,*
     catch {wm iconphoto $top {*}$args}
-    catch {wm iconphoto $W($top,proxy) {*}$args}
+    if {$W($top,proxy) ne ""} { catch {wm iconphoto $W($top,proxy) {*}$args} }
     Schedule $top
 }
 
@@ -631,15 +708,22 @@ proc msstyles::window::SysMenu {top} {
     variable W
     set m $W($top,sysmenu)
     $m delete 0 end
-    $m add command -label Restore -underline 0 \
-        -command [list msstyles::window::Maximize $top] \
-        -state [expr {$W($top,max) ? "normal" : "disabled"}]
-    $m add command -label Minimize -underline 2 \
-        -command [list msstyles::window::Minimize $top]
-    $m add command -label Maximize -underline 1 \
-        -command [list msstyles::window::Maximize $top] \
-        -state [expr {$W($top,max) ? "disabled" : "normal"}]
-    $m add separator
+    set b [Buttons $top]
+    if {"max" in $b} {
+        $m add command -label Restore -underline 0 \
+            -command [list msstyles::window::Maximize $top] \
+            -state [expr {$W($top,max) ? "normal" : "disabled"}]
+    }
+    if {"min" in $b} {
+        $m add command -label Minimize -underline 2 \
+            -command [list msstyles::window::Minimize $top]
+    }
+    if {"max" in $b} {
+        $m add command -label Maximize -underline 1 \
+            -command [list msstyles::window::Maximize $top] \
+            -state [expr {$W($top,max) ? "disabled" : "normal"}]
+    }
+    if {[$m index end] ne "none"} { $m add separator }
     $m add command -label Close -underline 0 -accelerator Alt+F4 \
         -command [list msstyles::window::Close $top]
     set cap $W($top,cap)
@@ -701,9 +785,34 @@ proc msstyles::window::WorkArea {top} {
 
 proc msstyles::window::Minimize {top} {
     variable W
+    if {$W($top,proxy) eq ""} return
     set W($top,min) 1
+    HideDialogs $top
     wm withdraw $top
     wm iconify $W($top,proxy)
+}
+
+# decorated dialogs of TOP that are shown go and come back with it
+proc msstyles::window::HideDialogs {top} {
+    variable W
+    set W($top,hidden) {}
+    foreach k [array names W *,dialog] {
+        set d [string range $k 0 end-7]
+        if {!$W($k) || ![winfo exists $d] || [wm transient $d] ne $top} continue
+        if {[wm state $d] eq "normal"} {
+            lappend W($top,hidden) $d
+            wm withdraw $d
+        }
+    }
+}
+
+proc msstyles::window::ShowDialogs {top} {
+    variable W
+    if {![info exists W($top,hidden)]} return
+    foreach d $W($top,hidden) {
+        if {[winfo exists $d]} { wm deiconify $d; raise $d }
+    }
+    set W($top,hidden) {}
 }
 
 # the proxy is restored from the taskbar: show the window again
@@ -713,7 +822,9 @@ proc msstyles::window::ProxyMap {top} {
     set W($top,min) 0
     wm deiconify $top
     raise $top
-    focus -force $top
+    ShowDialogs $top
+    focus -force [expr {[info exists W($top,hidden)] && [llength [grab current]]
+        ? [grab current] : $top}]
 }
 
 # the proxy is minimised from the taskbar: hide the window too
@@ -721,6 +832,7 @@ proc msstyles::window::ProxyUnmap {top} {
     variable W
     if {$W($top,min) || [wm state $W($top,proxy)] ne "iconic"} return
     set W($top,min) 1
+    HideDialogs $top
     wm withdraw $top
 }
 
@@ -752,6 +864,7 @@ proc msstyles::window::SetActive {top} {
 # ---- resizing from the edges (and the bottom corners)
 proc msstyles::window::SizeCursor {top edge x} {
     variable W
+    if {![Resizable $top]} { $W($top,$edge) configure -cursor ""; return }
     if {$edge ne "bottom"} return
     set w [winfo width $W($top,bottom)]
     set c sb_v_double_arrow
@@ -761,7 +874,7 @@ proc msstyles::window::SizeCursor {top edge x} {
 
 proc msstyles::window::SizeStart {top edge x X Y} {
     variable W
-    if {$W($top,max)} { set W($top,size) ""; return }
+    if {$W($top,max) || ![Resizable $top]} { set W($top,size) ""; return }
     set mode $edge
     if {$edge eq "bottom"} {
         set w [winfo width $W($top,bottom)]
@@ -790,7 +903,7 @@ proc msstyles::window::SizeDrag {top X Y} {
 
 proc msstyles::window::Forget {top} {
     variable W
-    if {[info exists W($top,proxy)] && [winfo exists $W($top,proxy)]} {
+    if {[info exists W($top,proxy)] && $W($top,proxy) ne "" && [winfo exists $W($top,proxy)]} {
         destroy $W($top,proxy)
     }
     foreach k {imgs iconimgs} {
