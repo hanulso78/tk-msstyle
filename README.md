@@ -191,7 +191,7 @@ Other toplevels are decorated the same way, one call each, or all at once:
 msstyles::window::auto 1 -icon $icon   ;# every toplevel created from now on
 ```
 
-The title text follows the style: it stays inside the caption's text margins (clear of decorations drawn into the caption bitmap), is aligned left, centred or right as the style says, and gets the style's text shadow. Rounded top corners are cut with a window region, and once a drag on the title bar has moved a few pixels Windows moves the window itself, so it follows the pointer exactly (both with msnine).
+The title text follows the style: it stays inside the caption's text margins (clear of decorations drawn into the caption bitmap), is aligned left, centred or right as the style says, and gets the style's text shadow. The icon gets the style's icon effect for active and inactive windows (a glow, a shadow, or faded). Rounded top corners are cut with a window region, and once a drag on the title bar has moved a few pixels Windows moves the window itself, so it follows the pointer exactly (both with msnine).
 
 `auto` decorates each new toplevel when it is first shown, after your code has filled it (it never shows the system frame). A window with `wm transient` set is treated as a dialog: only a close button, no taskbar entry, and it hides and comes back with its master when that is minimised. `wm resizable $w 0 0` removes the maximise button and the sizing edges. Widgets added to a decorated window later go into its client frame, which `msstyles::window::decorate $w` returns again. `tk_messageBox` and the file dialogs are native Windows dialogs and keep the system look.
 

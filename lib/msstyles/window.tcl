@@ -496,7 +496,8 @@ proc msstyles::window::Redraw {top} {
     if {$icon ne ""} {
         set ix [expr {$lw + 4}]
         set iy [expr {max(0, ($ch - [image height $icon]) / 2 + 1)}]
-        $cap create image $ix $iy -anchor nw -image $icon -tags icon
+        lassign [IconEffect $top $ms $cap $icon $ix $iy] fxi fx fy
+        $cap create image $fx $fy -anchor nw -image $fxi -tags icon
         set W($top,box,icon) [list $ix $iy [expr {$ix + [image width $icon]}] \
             [expr {$iy + [image height $icon]}]]
         set tx [expr {$ix + [image width $icon] + 5}]
@@ -763,6 +764,102 @@ proc msstyles::window::icon {top args} {
 
 # The icon at about SIZE px ("" if none): the image nearest in size,
 # shrunk or grown by a whole factor when it is far off
+# The caption icon with the style's IconEffect for the window state
+# (Window.Caption: active, inactive, disabled): Alpha (faded), Shadow (a
+# soft dark copy 1 px down-right) or Glow (a halo), drawn onto the
+# caption bitmap under it.  Returns {image x y}: the icon itself, or an
+# opaque picture a few pixels larger that covers the icon's place.
+# Tk 8.6 cannot read a photo's alpha, so it is found by drawing the icon
+# on black and on white.  No style here sets GlowColor or AlphaLevel;
+# without them glow is white and alpha 50%.
+proc msstyles::window::IconEffect {top ms cap icon ix iy} {
+    variable W
+    set st [expr {$W($top,active) ? "active" : "inactive"}]
+    if {[tk windowingsystem] eq "win32"
+            && ![catch {wm attributes $top -disabled} d] && $d} {
+        set st disabled
+    }
+    set cp [Part $ms caption]
+    set fx [string tolower [msstyles::prop $ms window $cp $st iconeffect ""]]
+    set bg [$cap itemcget bg -image]
+    if {$fx ni {alpha shadow glow} || $bg eq ""} { return [list $icon $ix $iy] }
+    set w [image width $icon]; set h [image height $icon]
+    set pad [expr {max(0, min(2, $ix, $iy))}]
+    set ow [expr {$w + 2 * $pad}]; set oh [expr {$h + 2 * $pad}]
+    set x0 [expr {$ix - $pad}]; set y0 [expr {$iy - $pad}]
+    if {$x0 + $ow > [image width $bg] || $y0 + $oh > [image height $bg]} {
+        return [list $icon $ix $iy]
+    }
+    # icon alpha (0..1) and colour, from the icon on black and on white
+    set pb [image create photo -width $w -height $h]
+    set pw [image create photo -width $w -height $h]
+    $pb put black -to 0 0 $w $h; $pw put white -to 0 0 $w $h
+    $pb copy $icon -compositingrule overlay
+    $pw copy $icon -compositingrule overlay
+    for {set y 0} {$y < $h} {incr y} {
+        for {set x 0} {$x < $w} {incr x} {
+            lassign [$pb get $x $y] br bgg bb
+            lassign [$pw get $x $y] wr wg wb
+            set a [expr {1.0 - (($wr - $br) + ($wg - $bgg) + ($wb - $bb)) / 765.0}]
+            if {$a < 0.0} { set a 0.0 }
+            set A($x,$y) $a
+            set C($x,$y) [list $br $bgg $bb]
+        }
+    }
+    image delete $pb $pw
+    set level 0.5
+    set lv [msstyles::prop $ms window $cp $st alphalevel ""]
+    if {[string is integer -strict $lv]} { set level [expr {$lv / 255.0}] }
+    set gc [msstyles::color [msstyles::prop $ms window $cp $st glowcolor ""]]
+    if {$gc eq ""} { set gc {255 255 255} } else {
+        scan $gc "#%2x%2x%2x" r g b; set gc [list $r $g $b]
+    }
+    set out [image create photo -width $ow -height $oh]
+    $out copy $bg -from $x0 $y0 [expr {$x0 + $ow}] [expr {$y0 + $oh}] -to 0 0
+    set rows {}
+    for {set y 0} {$y < $oh} {incr y} {
+        set row {}
+        for {set x 0} {$x < $ow} {incr x} {
+            lassign [$out get $x $y] r g b
+            set ux [expr {$x - $pad}]; set uy [expr {$y - $pad}]
+            # under the icon: shadow or glow
+            if {$fx eq "shadow"} {
+                set k "[expr {$ux - 1}],[expr {$uy - 1}]"
+                set s [expr {[info exists A($k)] ? $A($k) * 0.5 : 0.0}]
+                set r [expr {$r * (1 - $s)}]; set g [expr {$g * (1 - $s)}]
+                set b [expr {$b * (1 - $s)}]
+            } elseif {$fx eq "glow"} {
+                set s 0.0
+                foreach {dx dy f} {-1 0 .6 1 0 .6 0 -1 .6 0 1 .6 -1 -1 .4 1 -1 .4
+                                   -1 1 .4 1 1 .4 -2 0 .25 2 0 .25 0 -2 .25 0 2 .25} {
+                    set k "[expr {$ux + $dx}],[expr {$uy + $dy}]"
+                    if {[info exists A($k)]} { set s [expr {max($s, $A($k) * $f)}] }
+                }
+                lassign $gc gr gg gb
+                set r [expr {$r + ($gr - $r) * $s}]; set g [expr {$g + ($gg - $g) * $s}]
+                set b [expr {$b + ($gb - $b) * $s}]
+            }
+            # the icon (its colour on black is already times alpha)
+            if {[info exists A($ux,$uy)]} {
+                set a $A($ux,$uy)
+                lassign $C($ux,$uy) cr cg cb
+                if {$fx eq "alpha"} {
+                    set cr [expr {$cr * $level}]; set cg [expr {$cg * $level}]
+                    set cb [expr {$cb * $level}]; set a [expr {$a * $level}]
+                }
+                set r [expr {$r * (1 - $a) + $cr}]; set g [expr {$g * (1 - $a) + $cg}]
+                set b [expr {$b * (1 - $a) + $cb}]
+            }
+            lappend row [format #%02x%02x%02x [expr {min(255, round($r))}] \
+                [expr {min(255, round($g))}] [expr {min(255, round($b))}]]
+        }
+        lappend rows $row
+    }
+    $out put $rows -to 0 0
+    lappend W($top,imgs) $out
+    return [list $out $x0 $y0]
+}
+
 proc msstyles::window::IconImage {top size} {
     variable W
     set best ""
