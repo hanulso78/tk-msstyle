@@ -67,7 +67,8 @@ proc msstyles::theme::Element {ms elem class part args} {
     variable native
     set o [dict merge {-map "" -base 0 -which imagefile -sticky nsew
                        -padding "" -truesize "" -count "" -maxheight ""
-                       -width "" -height "" -extra "" -natural 1 -prescale ""} $args]
+                       -width "" -height "" -extra "" -natural 1 -prescale ""
+                       -fit ""} $args]
     set pi [msstyles::partimage $ms $class $part [dict get $o -which]]
     if {$pi eq "" && [dict get $o -which] eq "imagefile"} {
         set pi [msstyles::partimage $ms $class $part imagefile1]
@@ -79,6 +80,16 @@ proc msstyles::theme::Element {ms elem class part args} {
     # -extra: more state/image pairs (from another part) tried first
     if {[dict get $o -extra] ne ""} {
         set spec [concat [lrange $spec 0 0] [dict get $o -extra] [lrange $spec 1 end]]
+    }
+    # BorderOnly = true: only the frame is drawn, the centre is left to
+    # whatever is behind (Vibe's groupbox centre is lighter than the
+    # dialog face, so every widget in a labelframe sat on a grey box)
+    if {[msstyles::bool [msstyles::prop $ms $class $part "" borderonly false]]} {
+        set f0 [lindex $spec 0]
+        set border [Border [msstyles::prop $ms $class $part "" sizingmargins]                         [image width $f0] [image height $f0]]
+        set spec [lmap x $spec {
+            if {$x in [image names]} { BorderOnly $x {*}$border } else { set x }
+        }]
     }
     set spec [Flatten $elem $spec]
     set f0 [lindex $spec 0]
@@ -148,6 +159,12 @@ proc msstyles::theme::Element {ms elem class part args} {
             set fh [expr {max($fh, [dict get $o -height])}]
             dict set o -height ""
         }
+        # -fit {W H}: at most this size (a stretched element smaller
+        # than its bitmap, e.g. 30 px wide scrollbar shafts in a 17 px
+        # ScrollbarWidth)
+        lassign [dict get $o -fit] fitw fith
+        if {$fitw ne "" && $fitw > 0} { set minw [expr {min($minw, $fitw)}] }
+        if {$fith ne "" && $fith > 0} { set fh [expr {min($fh, $fith)}] }
         lappend opts -width $minw -height $fh
     }
     set pad [dict get $o -padding]
@@ -273,6 +290,20 @@ proc msstyles::theme::Expand {img l t r b {min 48} {ex 1} {ey 1}} {
 }
 
 # Copy of IMG cut down to height H: top T rows, middle filler, bottom B rows
+# Copy of IMG with only the border bands (sizing margins), centre clear.
+proc msstyles::theme::BorderOnly {img l t r b} {
+    set w [image width $img]
+    set h [image height $img]
+    if {$l + $r >= $w || $t + $b >= $h} { return $img }
+    set n [image create photo -width $w -height $h]
+    foreach {x0 y0 x1 y1} [list 0 0 $w $t  0 [expr {$h - $b}] $w $h                                0 $t $l [expr {$h - $b}]                                [expr {$w - $r}] $t $w [expr {$h - $b}]] {
+        if {$x1 > $x0 && $y1 > $y0} {
+            $n copy $img -from $x0 $y0 $x1 $y1 -to $x0 $y0 -compositingrule set
+        }
+    }
+    return $n
+}
+
 proc msstyles::theme::Shrink {img h t b} {
     set w [image width $img]
     set ih [image height $img]
@@ -730,10 +761,14 @@ proc msstyles::theme::Settings {ms} {
     # (-padding 0: the trough is the background of the arrows and the
     # thumb; its sizing margins made it pad them by up to 13 px, so the
     # scrollbar came out wider than the style's ScrollbarWidth)
-    Element $ms Vertical.Scrollbar.trough scrollbar uppertrackvert -map track -padding 0
-    Element $ms Horizontal.Scrollbar.trough scrollbar uppertrackhorz -map track -padding 0
-    Element $ms Vertical.Scrollbar.thumb scrollbar thumbbtnvert -map thumb
-    Element $ms Horizontal.Scrollbar.thumb scrollbar thumbbtnhorz -map thumb
+    # (-fit: the shaft and thumb bitmaps may be wider than the
+    # ScrollbarWidth, e.g. 30 px in Vibe; Windows stretches them to it)
+    set sw [{*}$P sysmetrics "" "" scrollbarwidth 17]
+    set sh [{*}$P sysmetrics "" "" scrollbarheight $sw]
+    Element $ms Vertical.Scrollbar.trough scrollbar uppertrackvert -map track -padding 0         -fit [list $sw ""]
+    Element $ms Horizontal.Scrollbar.trough scrollbar uppertrackhorz -map track -padding 0         -fit [list "" $sh]
+    Element $ms Vertical.Scrollbar.thumb scrollbar thumbbtnvert -map thumb -fit [list $sw ""]
+    Element $ms Horizontal.Scrollbar.thumb scrollbar thumbbtnhorz -map thumb -fit [list "" $sh]
     # Child elements are named *.thumb / *.uparrow ... so that the stock
     # scrollbar bindings ([$w identify] matched against *thumb, *arrow)
     # still work when the pointer is over the gripper or the glyph.
@@ -765,7 +800,6 @@ proc msstyles::theme::Settings {ms} {
             Horizontal.Scrollbar.leftarrow -side left -sticky ns {*}[dict get $glyph leftarrow] \
             Horizontal.Scrollbar.rightarrow -side right -sticky ns {*}[dict get $glyph rightarrow] \
             Horizontal.Scrollbar.thumb -sticky nswe -unit 1 {*}$grip]]
-    set sw [{*}$P sysmetrics "" "" scrollbarwidth 17]
     ttk::style configure TScrollbar -arrowsize $sw -width $sw
 
     # ---- progress bar (Chunk image is tiled -> XP block look)
