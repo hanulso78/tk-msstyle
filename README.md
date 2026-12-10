@@ -42,6 +42,14 @@ Drop-down menus in the style's menu colours, font, item height, frame and separa
 |---|---|---|
 | ![Luna menu](docs/screenshots/menu_luna.png) | ![Windows 10 menu](docs/screenshots/menu_windows10.png) | ![Gray7 menu](docs/screenshots/menu_gray7.png) |
 
+### Sub windows
+
+Other toplevels with `msstyles::window::auto`: a dialog (`wm transient`, close button only) and a plain window:
+
+| Luna | Windows 7 | Gray7 |
+|---|---|---|
+| ![Luna sub windows](docs/screenshots/subwin_luna.png) | ![Windows 7 sub windows](docs/screenshots/subwin_windows7.png) | ![Gray7 sub windows](docs/screenshots/subwin_gray7.png) |
+
 ### More styles
 
 | Zune | Windows 10 | Windows 11 |
