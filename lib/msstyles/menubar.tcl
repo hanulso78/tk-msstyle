@@ -120,7 +120,12 @@ proc msstyles::menubar::Post {b} {
                     && [dict exists $::msstyles::theme::colors($th) menuitemh]} {
                 set ih [dict get $::msstyles::theme::colors($th) menuitemh]
             }
-            msnine::menutrack $boxes $bg $border $sep $ih
+            set hot {}
+            if {[info exists ::msstyles::theme::colors($th)]
+                    && [dict exists $::msstyles::theme::colors($th) menuhot]} {
+                set hot [dict get $::msstyles::theme::colors($th) menuhot]
+            }
+            msnine::menutrack $boxes $bg $border $sep $ih $hot
         }
         try {
             ttk::menubutton::Popdown $b

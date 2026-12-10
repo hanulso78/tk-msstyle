@@ -55,6 +55,7 @@ typedef struct Pic {
     int w, h;
     int alpha;              /* any pixel with alpha < 255 */
     int valid;
+    int asIs;               /* colours may already be premultiplied */
 #ifdef _WIN32
     HBITMAP bmp;            /* premultiplied BGRA, top-down */
 #else
@@ -84,8 +85,20 @@ static void PicChanged(ClientData cd, int x, int y, int w, int h,
 }
 
 /* premultiplied B,G,R,A bytes (little-endian ARGB32), w*h*4 */
-static void Premultiply(Tk_PhotoImageBlock *blk, unsigned char *bits, int *alphaPtr) {
-    int x, y, alpha = 0;
+static void Premultiply(Tk_PhotoImageBlock *blk, unsigned char *bits, int *alphaPtr,
+                        int asIs) {
+    int x, y, alpha = 0, pre = asIs;
+    /* asIs: Windows takes 32 bpp theme images as premultiplied; some
+     * reach Tk still that way (every channel <= alpha): keep those */
+    for (y = 0; pre && y < blk->height; y++) {
+        unsigned char *s = blk->pixelPtr + y * blk->pitch;
+        for (x = 0; x < blk->width; x++, s += blk->pixelSize) {
+            unsigned a = blk->offset[3] < blk->pixelSize ? s[blk->offset[3]] : 255;
+            if (s[blk->offset[0]] > a || s[blk->offset[1]] > a || s[blk->offset[2]] > a) {
+                pre = 0; break;
+            }
+        }
+    }
     for (y = 0; y < blk->height; y++) {
         unsigned char *s = blk->pixelPtr + y * blk->pitch;
         unsigned char *d = bits + y * blk->width * 4;
@@ -93,9 +106,9 @@ static void Premultiply(Tk_PhotoImageBlock *blk, unsigned char *bits, int *alpha
             unsigned r = s[blk->offset[0]], g = s[blk->offset[1]], b = s[blk->offset[2]];
             unsigned a = blk->offset[3] < blk->pixelSize ? s[blk->offset[3]] : 255;
             if (a < 255) alpha = 1;
-            d[0] = (unsigned char) (b * a / 255);
-            d[1] = (unsigned char) (g * a / 255);
-            d[2] = (unsigned char) (r * a / 255);
+            d[0] = (unsigned char) (pre ? b : b * a / 255);
+            d[1] = (unsigned char) (pre ? g : g * a / 255);
+            d[2] = (unsigned char) (pre ? r : r * a / 255);
             d[3] = (unsigned char) a;
         }
     }
@@ -128,7 +141,7 @@ static int PicLoad(Pic *p, Tk_Window tkwin) {
         p->bmp = CreateDIBSection(sdc, &bi, DIB_RGB_COLORS, (void **) &bits, NULL, 0);
         ReleaseDC(NULL, sdc);
         if (!p->bmp || !bits) { p->bmp = NULL; return 0; }
-        Premultiply(&blk, bits, &alpha);
+        Premultiply(&blk, bits, &alpha, p->asIs);
         GdiFlush();
     }
 #else
@@ -140,7 +153,7 @@ static int PicLoad(Pic *p, Tk_Window tkwin) {
         if (!fmt) return 0;
         bits = (unsigned char *) malloc((size_t) blk.width * blk.height * 4);
         if (!bits) return 0;
-        Premultiply(&blk, bits, &alpha);
+        Premultiply(&blk, bits, &alpha, p->asIs);
         p->dpy = dpy;
         p->pix = XCreatePixmap(dpy, RootWindowOfScreen(Tk_Screen(tkwin)),
                                blk.width, blk.height, 32);
@@ -441,7 +454,11 @@ err:
  *                                         separatorRows (colours, top to
  *                                         bottom) separators are drawn as
  *                                         those rows; itemHeight > 0 is
- *                                         the least height of an item
+ *                                         the least height of an item;
+ *                                         hotFrame {photo disabledPhoto
+ *                                         left right top bottom} adds the
+ *                                         border bands of the style's hot
+ *                                         item image to highlighted items
  *   msnine::menutrack                     after: index of the box the
  *                                         mouse entered (the menu was then
  *                                         closed), or -1
@@ -455,6 +472,49 @@ static COLORREF frameBg, frameBorder;
 static COLORREF sepRows[8];
 static int sepN = 0;
 static UINT itemMinH = 0;
+static Pic *hotPic = NULL, *hotDisPic = NULL;   /* MENU part 14 hot frames */
+static int hotL, hotT, hotR, hotB;
+
+/* the border bands of a hot-item frame over a highlighted menu item
+ * (Tk has filled it with the frame's centre colour and drawn the text) */
+static void DrawHotFrame(HDC dc, RECT rc, Pic *p) {
+    BLENDFUNCTION bf = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+    HDC src;
+    HGDIOBJ old;
+    int W, H, w, h, l = hotL, t = hotT, r = hotR, b = hotB, cw, ch, CW, CH;
+    if (!p->valid && !PicLoad(p, NULL)) return;
+    W = p->w; H = p->h;
+    w = rc.right - rc.left; h = rc.bottom - rc.top;
+    if (l + r >= W || t + b >= H || l + r >= w || t + b >= h) return;
+    cw = W - l - r; ch = H - t - b; CW = w - l - r; CH = h - t - b;
+    {
+        /* the bands go over the menu background, as Windows draws them
+         * (Tk filled the whole item with the centre colour) */
+        HBRUSH br = CreateSolidBrush(frameBg);
+        RECT f;
+        SetRect(&f, rc.left, rc.top, rc.right, rc.top + t); FillRect(dc, &f, br);
+        SetRect(&f, rc.left, rc.bottom - b, rc.right, rc.bottom); FillRect(dc, &f, br);
+        SetRect(&f, rc.left, rc.top + t, rc.left + l, rc.bottom - b); FillRect(dc, &f, br);
+        SetRect(&f, rc.right - r, rc.top + t, rc.right, rc.bottom - b); FillRect(dc, &f, br);
+        DeleteObject(br);
+    }
+    src = CreateCompatibleDC(dc);
+    old = SelectObject(src, p->bmp);
+#define AB(dx, dy, dw, dh, sx, sy, sw, sh) \
+    if ((dw) > 0 && (dh) > 0) AlphaBlend(dc, rc.left + (dx), rc.top + (dy), dw, dh, src, sx, sy, sw, sh, bf)
+    AB(0, 0, l, t, 0, 0, l, t);
+    AB(w - r, 0, r, t, W - r, 0, r, t);
+    AB(0, h - b, l, b, 0, H - b, l, b);
+    AB(w - r, h - b, r, b, W - r, H - b, r, b);
+    AB(l, 0, CW, t, l, 0, cw, t);
+    AB(l, h - b, CW, b, l, H - b, cw, b);
+    AB(0, t, l, CH, 0, t, l, ch);
+    AB(w - r, t, r, CH, W - r, t, r, ch);
+#undef AB
+    SelectObject(src, old);
+    DeleteDC(src);
+}
+
 
 /* paint the non-client frame of a popup menu window (class #32768) */
 static void PaintMenuFrame(HWND hwnd, HDC given) {
@@ -501,7 +561,7 @@ static LRESULT CALLBACK FrameHookProc(int code, WPARAM wp, LPARAM lp) {
                     && m->itemHeight * 2 > itemMinH) {
                 m->itemHeight = itemMinH;
             }
-        } else if (c->message == WM_DRAWITEM && sepN > 0) {
+        } else if (c->message == WM_DRAWITEM && (sepN > 0 || hotPic)) {
             /* Tk draws a separator as a fixed 2 px 3D line; draw the
              * style's separator rows over it instead */
             DRAWITEMSTRUCT *d = (DRAWITEMSTRUCT *) c->lParam;
@@ -510,8 +570,15 @@ static LRESULT CALLBACK FrameHookProc(int code, WPARAM wp, LPARAM lp) {
                 memset(&mii, 0, sizeof mii);
                 mii.cbSize = sizeof mii;
                 mii.fMask = MIIM_FTYPE;
-                if (GetMenuItemInfoW((HMENU) d->hwndItem, d->itemID, FALSE, &mii)
-                        && (mii.fType & MFT_SEPARATOR)) {
+                if (!GetMenuItemInfoW((HMENU) d->hwndItem, d->itemID, FALSE, &mii)) {
+                    /* not ours */
+                } else if (!(mii.fType & MFT_SEPARATOR)) {
+                    if (hotPic && (d->itemState & ODS_SELECTED)) {
+                        Pic *p = (d->itemState & (ODS_DISABLED | ODS_GRAYED)) && hotDisPic
+                            ? hotDisPic : hotPic;
+                        DrawHotFrame(d->hDC, d->rcItem, p);
+                    }
+                } else if (sepN > 0) {
                     RECT r = d->rcItem;
                     HBRUSH b = CreateSolidBrush(frameBg);
                     int i, y = r.top + (r.bottom - r.top - sepN) / 2;
@@ -662,6 +729,13 @@ static LRESULT CALLBACK MenuHookProc(int code, WPARAM wp, LPARAM lp) {
     return CallNextHookEx(menuHook, code, wp, lp);
 }
 
+/* a hot-item photo, taken as premultiplied when it looks so */
+static Pic *HotPic(Tcl_Interp *interp, Tcl_Obj *name) {
+    Pic *p = PicGet(interp, Tcl_GetString(name));
+    if (!p->asIs) { p->asIs = 1; PicFree(p); }
+    return p;
+}
+
 static int MenuTrackCmd(ClientData cd, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[]) {
     (void) cd;
     if (objc == 1) {
@@ -669,13 +743,14 @@ static int MenuTrackCmd(ClientData cd, Tcl_Interp *interp, int objc, Tcl_Obj *co
         if (frameHook) { UnhookWindowsHookEx(frameHook); frameHook = NULL; }
         if (printHook) { UnhookWindowsHookEx(printHook); printHook = NULL; }
         UnsubclassOwner();
+        hotPic = hotDisPic = NULL;
         if (menuBoxes) { ckfree((char *) menuBoxes); menuBoxes = NULL; }
         menuNBoxes = 0;
         Tcl_SetObjResult(interp, Tcl_NewIntObj(menuHit));
         menuHit = -1;
         return TCL_OK;
     }
-    if (objc == 2 || (objc >= 4 && objc <= 6)) {
+    if (objc == 2 || (objc >= 4 && objc <= 7)) {
         Tcl_Size n, i;
         Tcl_Obj **v;
         if (Tcl_ListObjGetElements(interp, objv[1], &n, &v) != TCL_OK) return TCL_ERROR;
@@ -691,7 +766,22 @@ static int MenuTrackCmd(ClientData cd, Tcl_Interp *interp, int objc, Tcl_Obj *co
         }
         sepN = 0;
         itemMinH = 0;
-        if (objc == 6) {
+        hotPic = hotDisPic = NULL;
+        if (objc == 7) {
+            Tcl_Size nh;
+            Tcl_Obj **hv;
+            int m[4];
+            if (Tcl_ListObjGetElements(interp, objv[6], &nh, &hv) != TCL_OK) return TCL_ERROR;
+            if (nh == 6) {
+                for (i = 0; i < 4; i++) {
+                    if (Tcl_GetIntFromObj(interp, hv[2 + i], &m[i]) != TCL_OK) return TCL_ERROR;
+                }
+                hotL = m[0]; hotR = m[1]; hotT = m[2]; hotB = m[3];
+                hotPic = HotPic(interp, hv[0]);
+                if (Tcl_GetString(hv[1])[0]) hotDisPic = HotPic(interp, hv[1]);
+            }
+        }
+        if (objc >= 6) {
             int ih;
             if (Tcl_GetIntFromObj(interp, objv[5], &ih) != TCL_OK) return TCL_ERROR;
             itemMinH = ih > 0 ? (UINT) ih : 0;
@@ -719,7 +809,7 @@ static int MenuTrackCmd(ClientData cd, Tcl_Interp *interp, int objc, Tcl_Obj *co
         }
         return TCL_OK;
     }
-    Tcl_WrongNumArgs(interp, 1, objv, "?boxes ?bg border ?separatorRows ?itemHeight????");
+    Tcl_WrongNumArgs(interp, 1, objv, "?boxes ?bg border ?separatorRows ?itemHeight ?hotFrame?????");
     return TCL_ERROR;
 }
 #endif

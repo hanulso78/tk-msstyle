@@ -593,7 +593,30 @@ proc msstyles::theme::MenuColors {ms face fg hl hlt} {
         if {$afg eq ""} { set afg $mfg }
     }
     if {$abg eq ""} { set abg $hl }
-    return [list menubg $bg menufg $mfg menuabg $abg menuafg $afg menusep [MenuSeparator $ms $bg]]
+    return [list menubg $bg menufg $mfg menuabg $abg menuafg $afg menusep [MenuSeparator $ms $bg]         menuhot [MenuHotFrame $ms]]
+}
+
+# The hot item image of Vista+ styles (MENU part 14) has a border Tk's
+# flat -activebackground cannot show: {hot disabledHot left right top
+# bottom} for msnine to draw it, or "" when the border is just the fill.
+proc msstyles::theme::MenuHotFrame {ms} {
+    set f [MenuFrame $ms 14 1]
+    if {$f eq ""} return
+    lassign [concat [msstyles::ints [msstyles::prop $ms menu 14 "" sizingmargins ""]] 0 0 0 0] l r t b
+    if {$l + $r + $t + $b == 0} return
+    set w [image width $f]; set h [image height $f]
+    if {$l + $r >= $w || $t + $b >= $h} return
+    # any border pixel unlike the centre?
+    set at {{f x y} {list [PixelOn $f $x $y #000000] [PixelOn $f $x $y #ffffff]} ::msstyles::theme}
+    set c [apply $at $f [expr {$w / 2}] [expr {$h / 2}]]
+    set plain 1
+    foreach {x y} [list 0 0 [expr {$w / 2}] 0 0 [expr {$h / 2}] [expr {$w - 1}] [expr {$h - 1}]] {
+        if {[apply $at $f $x $y] ne $c} { set plain 0; break }
+    }
+    if {$plain} return
+    set d [MenuFrame $ms 14 3]
+    if {$d eq $f} { set d "" }
+    return [list $f $d $l $r $t $b]
 }
 
 # middle pixel of frame N of a MENU part image, composited onto BG the
