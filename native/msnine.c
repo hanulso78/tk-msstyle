@@ -440,7 +440,8 @@ err:
  *                                         system's light 3D frame; with
  *                                         separatorRows (colours, top to
  *                                         bottom) separators are drawn as
- *                                         those rows
+ *                                         those rows; itemHeight > 0 is
+ *                                         the least height of an item
  *   msnine::menutrack                     after: index of the box the
  *                                         mouse entered (the menu was then
  *                                         closed), or -1
@@ -453,6 +454,7 @@ static HHOOK frameHook = NULL, printHook = NULL;
 static COLORREF frameBg, frameBorder;
 static COLORREF sepRows[8];
 static int sepN = 0;
+static UINT itemMinH = 0;
 
 /* paint the non-client frame of a popup menu window (class #32768) */
 static void PaintMenuFrame(HWND hwnd, HDC given) {
@@ -489,6 +491,15 @@ static LRESULT CALLBACK FrameHookProc(int code, WPARAM wp, LPARAM lp) {
                 } else {
                     PaintMenuFrame(c->hwnd, NULL);
                 }
+            }
+        } else if (c->message == WM_MEASUREITEM && itemMinH > 0) {
+            /* Tk sizes menu items from the font alone; raise them to the
+             * style's item height (separators, about half a text line
+             * high, are left alone) */
+            MEASUREITEMSTRUCT *m = (MEASUREITEMSTRUCT *) c->lParam;
+            if (m && m->CtlType == ODT_MENU && m->itemHeight < itemMinH
+                    && m->itemHeight * 2 > itemMinH) {
+                m->itemHeight = itemMinH;
             }
         } else if (c->message == WM_DRAWITEM && sepN > 0) {
             /* Tk draws a separator as a fixed 2 px 3D line; draw the
@@ -556,9 +567,41 @@ static void SubclassMenu(HWND hwnd) {
     }
 }
 
+/* Tk's menu owner window answers WM_MEASUREITEM from the font alone.
+ * It is subclassed (from WM_INITMENUPOPUP, which comes first) so the
+ * item heights can be raised right after Tk has set them. */
+static HWND ownerHwnd = NULL;
+static WNDPROC ownerOld = NULL;
+
+static LRESULT CALLBACK OwnerSubProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    LRESULT r = CallWindowProcW(ownerOld, hwnd, msg, wp, lp);
+    if (msg == WM_MEASUREITEM && itemMinH > 0) {
+        MEASUREITEMSTRUCT *m = (MEASUREITEMSTRUCT *) lp;
+        if (m && m->CtlType == ODT_MENU && m->itemHeight < itemMinH
+                && m->itemHeight * 2 > itemMinH) {
+            m->itemHeight = itemMinH;
+        }
+    }
+    return r;
+}
+
+static void UnsubclassOwner(void) {
+    if (ownerHwnd && ownerOld) {
+        if (GetWindowLongPtrW(ownerHwnd, GWLP_WNDPROC) == (LONG_PTR) OwnerSubProc) {
+            SetWindowLongPtrW(ownerHwnd, GWLP_WNDPROC, (LONG_PTR) ownerOld);
+        }
+    }
+    ownerHwnd = NULL; ownerOld = NULL;
+}
+
 static LRESULT CALLBACK PrintHookProc(int code, WPARAM wp, LPARAM lp) {
     if (code == HC_ACTION) {
         CWPSTRUCT *c = (CWPSTRUCT *) lp;
+        if ((c->message == WM_INITMENUPOPUP || c->message == WM_INITMENU)
+                && itemMinH > 0 && !ownerHwnd) {
+            ownerOld = (WNDPROC) SetWindowLongPtrW(c->hwnd, GWLP_WNDPROC, (LONG_PTR) OwnerSubProc);
+            if (ownerOld) ownerHwnd = c->hwnd;
+        }
         {
             char cls[16];
             if (GetClassNameA(c->hwnd, cls, sizeof cls) && strcmp(cls, "#32768") == 0) {
@@ -625,13 +668,14 @@ static int MenuTrackCmd(ClientData cd, Tcl_Interp *interp, int objc, Tcl_Obj *co
         if (menuHook) { UnhookWindowsHookEx(menuHook); menuHook = NULL; }
         if (frameHook) { UnhookWindowsHookEx(frameHook); frameHook = NULL; }
         if (printHook) { UnhookWindowsHookEx(printHook); printHook = NULL; }
+        UnsubclassOwner();
         if (menuBoxes) { ckfree((char *) menuBoxes); menuBoxes = NULL; }
         menuNBoxes = 0;
         Tcl_SetObjResult(interp, Tcl_NewIntObj(menuHit));
         menuHit = -1;
         return TCL_OK;
     }
-    if (objc == 2 || objc == 4 || objc == 5) {
+    if (objc == 2 || (objc >= 4 && objc <= 6)) {
         Tcl_Size n, i;
         Tcl_Obj **v;
         if (Tcl_ListObjGetElements(interp, objv[1], &n, &v) != TCL_OK) return TCL_ERROR;
@@ -646,7 +690,13 @@ static int MenuTrackCmd(ClientData cd, Tcl_Interp *interp, int objc, Tcl_Obj *co
             menuHook = SetWindowsHookEx(WH_MSGFILTER, MenuHookProc, NULL, GetCurrentThreadId());
         }
         sepN = 0;
-        if (objc == 5) {
+        itemMinH = 0;
+        if (objc == 6) {
+            int ih;
+            if (Tcl_GetIntFromObj(interp, objv[5], &ih) != TCL_OK) return TCL_ERROR;
+            itemMinH = ih > 0 ? (UINT) ih : 0;
+        }
+        if (objc >= 5) {
             Tcl_Size ns;
             Tcl_Obj **sv;
             if (Tcl_ListObjGetElements(interp, objv[4], &ns, &sv) != TCL_OK) return TCL_ERROR;
@@ -669,7 +719,7 @@ static int MenuTrackCmd(ClientData cd, Tcl_Interp *interp, int objc, Tcl_Obj *co
         }
         return TCL_OK;
     }
-    Tcl_WrongNumArgs(interp, 1, objv, "?boxes ?bg border ?separatorRows???");
+    Tcl_WrongNumArgs(interp, 1, objv, "?boxes ?bg border ?separatorRows ?itemHeight????");
     return TCL_ERROR;
 }
 #endif

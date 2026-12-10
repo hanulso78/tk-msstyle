@@ -34,7 +34,7 @@ tk-msstyle reads a `.msstyles` file — Luna, Royale, Zune, Windows 7, Windows 1
 
 ### Menus
 
-Drop-down menus in the style's menu colours, frame and separators:
+Drop-down menus in the style's menu colours, font, item height, frame and separators:
 
 | Luna | Windows 10 | Gray7 |
 |---|---|---|
@@ -160,7 +160,7 @@ pack [msstyles::menubar::create .bar .m] -side top -fill x
 
 Alt+underlined letter and F10 open the menus. On Windows with msnine, moving the mouse onto another item while a menu is open opens that one, as in a native menu bar.
 
-All Tk menus take the style's menu colours: the menu background, hot item and text from Vista+ styles' MENU images, or the Menu / MenuHilight / MenuText colours of XP styles. The drop-down menus of the menu bar are Windows menus, whose frame and separators Windows and Tk draw in fixed light 3D shades; with msnine (see [Native drawing](#native-drawing-msnine)) the frame is painted in the menu colours and separators as the style's separator. Set `msstyles::menubar::separator` to a list of colours, one per pixel row, for a separator of your own:
+All Tk menus take the style's menu colours: the menu background, hot item and text from Vista+ styles' MENU images, or the Menu / MenuHilight / MenuText colours of XP styles. XP styles also give the menu font (MenuFont, used for the menu bar too, and larger in the large-font schemes); Vista+ styles keep the system menu font. The drop-down menus of the menu bar are Windows menus, whose frame and separators Windows and Tk draw in fixed light 3D shades; with msnine (see [Native drawing](#native-drawing-msnine)) the frame is painted in the menu colours, separators as the style's separator, and on Vista+ styles the items get the style's height (the check mark area, 22 px at 96 DPI, where Tk uses about 18). Set `msstyles::menubar::separator` to a list of colours, one per pixel row, for a separator of your own:
 
 ```tcl
 set msstyles::menubar::separator {#c8c8c8}            ;# 1 px line

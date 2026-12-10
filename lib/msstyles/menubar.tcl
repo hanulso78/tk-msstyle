@@ -113,7 +113,14 @@ proc msstyles::menubar::Post {b} {
                 }
             }
             if {$sep eq ""} { set sep [list $border] }
-            msnine::menutrack $boxes $bg $border $sep
+            # item height from the style (Vista+), 0 = Tk's own
+            set th [ttk::style theme use]
+            set ih 0
+            if {[info exists ::msstyles::theme::colors($th)]
+                    && [dict exists $::msstyles::theme::colors($th) menuitemh]} {
+                set ih [dict get $::msstyles::theme::colors($th) menuitemh]
+            }
+            msnine::menutrack $boxes $bg $border $sep $ih
         }
         try {
             ttk::menubutton::Popdown $b

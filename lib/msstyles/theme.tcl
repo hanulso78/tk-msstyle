@@ -515,12 +515,13 @@ proc msstyles::theme::delete {name} {
     unset -nocomplain colors($name) roThemes($name) tablelist($name)         handle($name)
     catch {rename ::tablelist::${name}Theme ""}
     catch {font delete msstylesFont_$name}
+    catch {font delete msstylesMenuFont_$name}
     msstyles::stretch::Forget_theme $name
 }
 
-proc msstyles::theme::Font {ms} {
+proc msstyles::theme::Font {ms {key msgboxfont} {prefix msstylesFont}} {
     set deffont [expr {[msstyles::format $ms] eq "xp" ? "Tahoma, 8" : "Segoe UI, 9"}]
-    set spec [msstyles::prop $ms sysmetrics "" "" msgboxfont $deffont]
+    set spec [msstyles::prop $ms sysmetrics "" "" $key $deffont]
     set parts [split $spec ,]
     set fam [string trim [lindex $parts 0]]
     set size [string trim [lindex $parts 1]]
@@ -538,7 +539,7 @@ proc msstyles::theme::Font {ms} {
     }
     # one named font per theme: reconfiguring a shared one would re-lay
     # out the widgets still showing the previous theme (visible flicker)
-    set name msstylesFont[expr {$::msstyles::stretch::building ne ""
+    set name $prefix[expr {$::msstyles::stretch::building ne ""
         ? "_$::msstyles::stretch::building" : ""}]
     if {$name ni [font names]} {
         font create $name {*}[font actual $f]
@@ -551,6 +552,30 @@ proc msstyles::theme::Font {ms} {
 # Colours of drop-down and popup menus: Vista+ styles have images for the
 # menu background (MENU part 9) and the hot item (part 14, state 2); XP
 # styles give the Menu / MenuHilight / MenuText system colours.
+# Menu font and item height.  XP styles name a menu font ([SysMetrics]
+# MenuFont); Vista+ styles leave it to the system (TkMenuFont) but size
+# the items from the check mark (MENU part 11 and its content margins),
+# 22 px at 96 DPI where Tk would use ~18.  Height 0 = Tk's own.
+proc msstyles::theme::MenuMetrics {ms} {
+    if {[msstyles::format $ms] eq "xp"} {
+        if {[msstyles::prop $ms sysmetrics "" "" menufont ""] eq ""} {
+            return [list menufont TkMenuFont menuitemh 0]
+        }
+        return [list menufont [Font $ms menufont msstylesMenuFont] menuitemh 0]
+    }
+    set h 0
+    set pi [msstyles::partimage $ms menu 11]
+    if {$pi ne ""} {
+        lassign $pi img count layout
+        set f [msstyles::frame $ms $img $count $layout 0]
+        lassign [concat [msstyles::ints [msstyles::prop $ms menu 11 "" contentmargins ""]] 0 0 0 0] l r t b
+        set h [expr {[image height $f] + $t + $b}]
+        # the images are for 96 DPI
+        set h [expr {round($h * [tk scaling] * 72 / 96.0)}]
+    }
+    return [list menufont TkMenuFont menuitemh $h]
+}
+
 proc msstyles::theme::MenuColors {ms face fg hl hlt} {
     set P [list msstyles::prop $ms]
     set bg [msstyles::color [{*}$P sysmetrics "" "" menu ""]]
@@ -652,6 +677,7 @@ proc msstyles::theme::Settings {ms} {
     set gray $c(graytext); set win $c(window)
     set fg $c(btntext); set wfg $c(windowtext)
     set font [Font $ms]
+    set menum [MenuMetrics $ms]
 
     ttk::style configure . -background $face -foreground $fg \
         -font $font -selectbackground $hl -selectforeground $hlt \
@@ -809,7 +835,7 @@ proc msstyles::theme::Settings {ms} {
     }
     # colours for classic Tk widgets (see applyClassic)
     variable colors
-    set colors($::msstyles::stretch::building) [dict create         face $face fg $fg field [expr {$efill ne "" ? $efill : $win}]         fieldfg $etc sel $hl selfg $hlt gray $gray font $font {*}[MenuColors $ms $face $fg $hl $hlt]]
+    set colors($::msstyles::stretch::building) [dict create         face $face fg $fg field [expr {$efill ne "" ? $efill : $win}]         fieldfg $etc sel $hl selfg $hlt gray $gray font $font {*}[MenuColors $ms $face $fg $hl $hlt] {*}$menum]
     # Vista+: DropDownButtonRight is the button inside the field (its
     # normal frame is empty: only the arrow shows until hot/pressed).
     # A read-only combobox is one big button (ComboBox.Readonly), so its
@@ -920,6 +946,7 @@ proc msstyles::theme::Settings {ms} {
             }
         }
     }
+    ttk::style configure Menubar.TMenubutton -font [dict get $menum menufont]
     ttk::style configure Menubar.TMenubutton -background $barbg -foreground $barfg \
         -padding {7 3} -anchor center -relief flat
     ttk::style map Menubar.TMenubutton -foreground [list disabled $gray]
@@ -1026,7 +1053,7 @@ proc msstyles::theme::applyClassic {{w .}} {
     set field_opts [list -background $field -foreground $fieldfg         -selectbackground $sel -selectforeground $selfg         -insertbackground $fieldfg -highlightbackground $face         -highlightcolor $sel -disabledforeground $gray]
     set face_opts [list -background $face -foreground $fg         -highlightbackground $face -activebackground $face         -activeforeground $fg -disabledforeground $gray]
     # option database: priority above widgetDefault, below user settings
-    foreach {cls opts} [list Listbox $field_opts Text $field_opts             Entry $field_opts Spinbox $field_opts Canvas [list -background $field]             Frame [list -background $face] Toplevel [list -background $face]             Label $face_opts Button $face_opts Checkbutton $face_opts             Radiobutton $face_opts Scale $face_opts Labelframe $face_opts             Menu [list -background $menubg -foreground $menufg -activebackground $menuabg                       -activeforeground $menuafg -disabledforeground $gray -selectcolor $menufg]] {
+    foreach {cls opts} [list Listbox $field_opts Text $field_opts             Entry $field_opts Spinbox $field_opts Canvas [list -background $field]             Frame [list -background $face] Toplevel [list -background $face]             Label $face_opts Button $face_opts Checkbutton $face_opts             Radiobutton $face_opts Scale $face_opts Labelframe $face_opts             Menu [list -background $menubg -foreground $menufg -activebackground $menuabg                       -activeforeground $menuafg -disabledforeground $gray -selectcolor $menufg -font $menufont]] {
         foreach {opt val} $opts {
             set name [string range $opt 1 end]
             # option names are camelCase
