@@ -814,6 +814,39 @@ static int MenuTrackCmd(ClientData cd, Tcl_Interp *interp, int objc, Tcl_Obj *co
 }
 #endif
 
+#ifdef _WIN32
+/* ---------------------------------------------------------- move */
+
+/*
+ * msnine::move TOPLEVEL
+ *   Lets Windows drag TOPLEVEL (from a themed title bar drawn by Tk):
+ *   the system's own move loop, so the window keeps up with the cursor
+ *   and snaps to screen edges like any other.  Call it on ButtonPress;
+ *   it returns when the button is released.
+ */
+static int MoveCmd(ClientData cd, Tcl_Interp *interp, int objc,
+                   Tcl_Obj *const objv[]) {
+    Tk_Window tkwin;
+    HWND hwnd, parent;
+    (void)cd;
+    if (objc != 2) {
+        Tcl_WrongNumArgs(interp, 1, objv, "toplevel");
+        return TCL_ERROR;
+    }
+    tkwin = Tk_NameToWindow(interp, Tcl_GetString(objv[1]),
+                            Tk_MainWindow(interp));
+    if (tkwin == NULL) return TCL_ERROR;
+    Tk_MakeWindowExist(tkwin);
+    hwnd = Tk_GetHWND(Tk_WindowId(tkwin));
+    /* Tk wraps a toplevel in a frame window: move that one */
+    parent = GetParent(hwnd);
+    if (parent != NULL) hwnd = parent;
+    ReleaseCapture();
+    SendMessageW(hwnd, WM_SYSCOMMAND, SC_MOVE | HTCAPTION, 0);
+    return TCL_OK;
+}
+#endif
+
 /* ---------------------------------------------------------- init */
 
 DLLEXPORT int Msnine_Init(Tcl_Interp *interp) {
@@ -833,6 +866,7 @@ DLLEXPORT int Msnine_Init(Tcl_Interp *interp) {
 #ifdef _WIN32
     Tcl_Eval(interp, "namespace eval ::msnine {}");
     Tcl_CreateObjCommand(interp, "::msnine::menutrack", MenuTrackCmd, NULL, NULL);
+    Tcl_CreateObjCommand(interp, "::msnine::move", MoveCmd, NULL, NULL);
 #endif
     return Tcl_PkgProvide(interp, "msnine", "0.1");
 }

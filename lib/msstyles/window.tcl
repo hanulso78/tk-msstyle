@@ -647,6 +647,16 @@ proc msstyles::window::Drag {top X Y} {
     if {![info exists W($top,drag)] || $W($top,drag) eq ""} return
     lassign $W($top,drag) X0 Y0 x0 y0
     wm geometry $top +[expr {$x0 + $X - $X0}]+[expr {$y0 + $Y - $Y0}]
+    # Windows: once it is a real drag (not a click or the first half of a
+    # double-click), hand it to the system's move loop.  Moving the window
+    # here once per Motion event trails the cursor; the system keeps it
+    # under the cursor and snaps to screen edges.  Returns on release.
+    if {[llength [info commands ::msnine::move]]
+            && abs($X - $X0) + abs($Y - $Y0) > 3} {
+        set W($top,drag) ""
+        update idletasks
+        ::msnine::move $top
+    }
 }
 
 proc msstyles::window::Release {top x y} {
