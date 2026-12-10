@@ -74,16 +74,13 @@ proc msstyles::treectrl::fill {{theme ""}} {
 # --- expand/collapse buttons ----------------------------------------------
 
 proc msstyles::treectrl::Buttons {T ms theme} {
-    set pi [msstyles::partimage $ms treeview glyph imagefile]
-    if {$pi eq ""} { set pi [msstyles::partimage $ms treeview glyph imagefile1] }
-    if {$pi eq ""} {
+    set tg [msstyles::theme::TreeGlyphs $ms]
+    if {$tg eq ""} {
         $T configure -buttonimage "" -buttoncolor \
             [dict get $::msstyles::theme::colors($theme) fieldfg]
         return
     }
-    lassign $pi img count layout
-    set closed [msstyles::frame $ms $img $count $layout 0]
-    set open [msstyles::frame $ms $img $count $layout 1]
+    lassign $tg closed open
     $T configure -buttonimage [list $open open $closed {}] \
         -buttonsize [expr {max([image width $closed], [image height $closed])}]
 }

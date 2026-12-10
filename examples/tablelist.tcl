@@ -4,8 +4,10 @@
 #
 # Tablelist needs nothing special: msstyles::theme::create defines the
 # tablelist::<theme>Theme proc that tablelist asks for its colours, and the
-# headers and scrollbars are ttk.  Stripes are optional; this example takes
-# a stripe colour that suits the style (msstyles::theme::stripe).
+# headers and scrollbars are ttk.  Load tablelist before creating the
+# theme, so the expand/collapse icons come from the style too.  Stripes
+# are optional; this example takes a stripe colour that suits the style
+# (msstyles::theme::stripe).
 # The "Style..." button loads another style; the table follows it.
 
 package require Tk

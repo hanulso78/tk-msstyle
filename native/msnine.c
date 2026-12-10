@@ -301,7 +301,16 @@ typedef struct {
     Ttk_Sticky sticky;
     int width, height;      /* natural size; -1 = image size */
     int stretch;
+    int tree;               /* -tree 1: a treeview item indicator */
 } Nine;
+
+/* A -tree element is a treeview item indicator: {closed ? open} (any
+ * state names in between are ignored), nothing for a leaf.  It reads the
+ * item flags itself: Tk 9.0 keeps them in private bits (1<<16 open, 1<<17
+ * leaf) that no state spec can name, and Tk 8.6.18 passes user1/user2 but
+ * parses "user1" in a state spec as 0xffff8000, so a spec never matches. */
+#define TREE_OPEN (1<<16)
+#define TREE_LEAF (1<<17)
 
 typedef struct { Tcl_Obj *dummy; } NineRecord;   /* no per-widget options */
 static Ttk_ElementOptionSpec NineOptions[] = { { NULL, TK_OPTION_BOOLEAN, 0, NULL } };
@@ -329,10 +338,16 @@ static void NineSize(void *cd, void *rec, Tk_Window tkwin, int *wPtr, int *hPtr,
 static void NineDraw(void *cd, void *rec, Tk_Window tkwin, Drawable d,
                      Ttk_Box b, Ttk_State state) {
     Nine *n = (Nine *) cd;
-    Pic *p = NinePick(n, state);
+    Pic *p;
     Canvas c;
     int l, t, r, bo, W, H, cw, ch, BW, BH, CW, CH;
     (void) rec;
+    if (n->tree) {
+        if (state & (TREE_LEAF | TTK_STATE_USER2)) return;
+        p = n->pics[(state & (TREE_OPEN | TTK_STATE_USER1)) && n->n > 1 ? 1 : 0];
+    } else {
+        p = NinePick(n, state);
+    }
     if (!p->valid && !PicLoad(p, tkwin)) return;
     if (n->sticky != TTK_FILL_BOTH) {
         b = Ttk_StickBox(b, p->w, p->h, n->sticky);
@@ -387,7 +402,7 @@ static int NineFactory(Tcl_Interp *interp, void *cd, Ttk_Theme theme,
     Tcl_Obj **items;
     int havePad = 0;
     static const char *opts[] = { "-border", "-padding", "-sticky", "-width",
-                                  "-height", "-stretch", NULL };
+                                  "-height", "-stretch", "-tree", NULL };
     (void) cd;
     if (objc < 1) {
         Tcl_SetObjResult(interp, Tcl_NewStringObj("msnine: missing image spec", -1));
@@ -423,6 +438,7 @@ static int NineFactory(Tcl_Interp *interp, void *cd, Ttk_Theme theme,
         case 3: if (Tcl_GetIntFromObj(interp, objv[i + 1], &n->width) != TCL_OK) goto err; break;
         case 4: if (Tcl_GetIntFromObj(interp, objv[i + 1], &n->height) != TCL_OK) goto err; break;
         case 5: if (Tcl_GetBooleanFromObj(interp, objv[i + 1], &n->stretch) != TCL_OK) goto err; break;
+        case 6: if (Tcl_GetBooleanFromObj(interp, objv[i + 1], &n->tree) != TCL_OK) goto err; break;
         }
     }
     if (i < objc) {

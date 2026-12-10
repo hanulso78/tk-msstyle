@@ -494,7 +494,10 @@ proc msstyles::theme::create {ms args} {
 # Tablelist (tklib) looks for a proc tablelist::<theme>Theme that fills
 # its themeDefaults array; for unknown themes it falls back to Tk's
 # "default" look (light stripes, X11 arrows).  Define one per theme:
-# theme colours, no stripes, and the tree style closest to the style.
+# theme colours, no stripes, and the style's own expand/collapse glyphs
+# (TreeView.Glyph) as a tree style of its own.  When tablelist is loaded
+# only after the theme was made, or the style has no glyph, the closest
+# built-in tree style is used instead.
 proc msstyles::theme::Tablelist {ms name} {
     variable colors
     variable tablelist
@@ -522,9 +525,50 @@ proc msstyles::theme::Tablelist {ms name} {
         }
     }
     if {$dark} { set tree white }
+    # the style's own glyphs when tablelist is loaded (its tree styles
+    # list exists only then; a later load keeps the built-in look)
+    if {[info exists ::tablelist::treeStyles]} {
+        set own [TablelistTree $ms $name]
+        if {$own ne ""} { set tree $own }
+    }
     set tablelist($name) [list $tree $arrow]
     namespace eval ::tablelist {}
     proc ::tablelist::${name}Theme {} [list ::msstyles::theme::TablelistDefaults $name]
+}
+
+# The closed and open TreeView.Glyph frames ({} if the style has none)
+proc msstyles::theme::TreeGlyphs {ms} {
+    set pi [msstyles::partimage $ms treeview glyph imagefile]
+    if {$pi eq ""} { set pi [msstyles::partimage $ms treeview glyph imagefile1] }
+    if {$pi eq ""} { return {} }
+    lassign $pi img count layout
+    if {$count < 2} { return {} }
+    list [msstyles::frame $ms $img $count $layout 0] \
+        [msstyles::frame $ms $img $count $layout 1]
+}
+
+# A tablelist tree style NAME with the style's glyphs: tablelist calls
+# tablelist::NAMETreeImgs the first time a widget uses it.  The glyph sits
+# in a slightly larger image, like tablelist's own Windows styles.
+proc msstyles::theme::TablelistTree {ms name} {
+    set tg [TreeGlyphs $ms]
+    if {$tg eq ""} { return "" }
+    namespace eval ::tablelist {}
+    proc ::tablelist::${name}TreeImgs {} [list ::msstyles::theme::TablelistTreeImgs $name $tg]
+    if {[info exists ::tablelist::treeStyles] && $name ni $::tablelist::treeStyles} {
+        lappend ::tablelist::treeStyles $name
+    }
+    return $name
+}
+
+proc msstyles::theme::TablelistTreeImgs {name glyphs} {
+    foreach mode {collapsed expanded} g $glyphs {
+        set w [image width $g]; set h [image height $g]
+        set W [expr {$w + 5}]; set H [expr {$h + 5}]
+        set i [image create photo tablelist_${name}_${mode}Img -width $W -height $H]
+        $i copy $g -to 2 [expr {($H - $h) / 2}]
+        set ::tablelist::${name}_${mode}Img $i
+    }
 }
 
 proc msstyles::theme::TablelistDefaults {name} {
@@ -654,6 +698,13 @@ proc msstyles::theme::delete {name} {
     unset -nocomplain colors($name) roThemes($name) tablelist($name) \
         handle($name)
     catch {rename ::tablelist::${name}Theme ""}
+    # the tablelist tree style of this theme: its images (tablelist keeps
+    # the name in its list; nothing uses it once the theme is gone)
+    catch {rename ::tablelist::${name}TreeImgs ""}
+    foreach mode {collapsed expanded} {
+        catch {image delete tablelist_${name}_${mode}Img}
+        unset -nocomplain ::tablelist::${name}_${mode}Img
+    }
     catch {font delete msstylesFont_$name}
     catch {font delete msstylesMenuFont_$name}
     msstyles::stretch::Forget_theme $name
@@ -978,14 +1029,25 @@ proc msstyles::theme::Settings {ms} {
     ttk::style map Treeview -background [list selected $hl] \
         -foreground [list selected $hlt]
 
-    # ---- treeview: BorderFill field, stock open/closed indicator
+    # ---- treeview: BorderFill field, open/closed indicator
     BorderFill $ms Treeview.field treeview ""
-    # The +/- glyph (TreeView.Glyph) is not used: an image element only
-    # sees the item state through a state map, and open items do not match
-    # user1 there (checked with Tk 8.6.18 and 9.0.4; leaves still match
-    # user2), so it would show "+" on open items.  The stock indicator
-    # reads the open flag in C; give it the text colour and some room.
+    # The +/- glyph (TreeView.Glyph) needs msnine: the treeview keeps the
+    # open and leaf flags in private state bits that an image element's
+    # state map cannot name, and an msnine -tree element reads them.
+    # Without it (or without a glyph) the stock indicator stays, in the
+    # text colour.
     ttk::style configure Item -foreground $wfg -indicatormargins {2 2 4 2}
+    set tg [TreeGlyphs $ms]
+    if {$::msstyles::theme::native && $tg ne ""} {
+        lassign $tg closed open
+        # centred in a box 3 px wider on each side, like the stock one
+        catch {
+            ttk::style element create Treeitem.indicator msnine \
+                [list $closed user1 $open] -sticky {} -tree 1 \
+                -width [expr {[image width $closed] + 6}] \
+                -height [image height $closed]
+        }
+    }
 
     # ---- entry / combobox / spinbox (BorderFill fields)
     # Vista+ has real border images (Edit.EditBorder_NoScroll,
