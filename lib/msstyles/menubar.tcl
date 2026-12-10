@@ -19,6 +19,67 @@ namespace eval msstyles::menubar {
     # of colours, one per pixel row, e.g. {#c0c0c0} or {#a0a0a0 #ffffff};
     # empty = the style's own separator
     variable separator {}
+    variable tracking 0    ;# a menu is up with msnine::menutrack
+}
+
+# msnine::menutrack arguments after the boxes for MENU: frame colours,
+# separator rows, item height, hot frame (current msstyles theme).
+proc msstyles::menubar::TrackArgs {menu} {
+    # the menus' frames in the menu colours, not the system's light 3D
+    # frame (which shows on dark styles)
+    set bg [$menu cget -background]
+    lassign [winfo rgb $menu $bg] r1 g1 b1
+    lassign [winfo rgb $menu [$menu cget -foreground]] r2 g2 b2
+    set border [format #%02x%02x%02x {*}[lmap {x y} [list $r1 $r2 $g1 $g2 $b1 $b2] {
+        expr {int(($x * 0.7 + $y * 0.3) / 257)}
+    }]]
+    # separators: the style's separator rows (MENU part 15), a 1 px line
+    # in the border colour otherwise; "separator" (a list of colours, one
+    # per pixel row) overrides both
+    variable separator
+    set th [ttk::style theme use]
+    set c {}
+    if {[info exists ::msstyles::theme::colors($th)]} {
+        set c $::msstyles::theme::colors($th)
+    }
+    set sep $separator
+    if {$sep eq "" && [dict exists $c menusep]} { set sep [dict get $c menusep] }
+    if {$sep eq ""} { set sep [list $border] }
+    # item height from the style (Vista+), 0 = Tk's own
+    set ih [expr {[dict exists $c menuitemh] ? [dict get $c menuitemh] : 0}]
+    set hot [expr {[dict exists $c menuhot] ? [dict get $c menuhot] : {}}]
+    return [list $bg $border $sep $ih $hot]
+}
+
+# Any other menu that pops up (tk_popup: context menus, ttk menubuttons
+# outside a menu bar) gets the same frame, separators and hot item while
+# an msstyles theme is in use (Windows, msnine).
+proc msstyles::menubar::Themed {menu script} {
+    variable tracking
+    set th [ttk::style theme use]
+    if {$tracking || ![info exists ::msstyles::theme::colors($th)]
+            || ![llength [info commands ::msnine::menutrack]]
+            || ![winfo exists $menu] || [winfo class $menu] ne "Menu"} {
+        return [uplevel 1 $script]
+    }
+    set tracking 1
+    msnine::menutrack {} {*}[TrackArgs $menu]
+    try {
+        uplevel 1 $script
+    } finally {
+        msnine::menutrack
+        set tracking 0
+    }
+}
+
+# (ttk menubuttons post with tk_popup too)
+if {[tk windowingsystem] eq "win32" && [llength [info commands ::tk_popup]]
+        && ![llength [info commands ::msstyles::menubar::PlainPopup]]} {
+    rename ::tk_popup ::msstyles::menubar::PlainPopup
+    proc ::tk_popup {menu x y {entry {}}} {
+        msstyles::menubar::Themed $menu \
+            [list msstyles::menubar::PlainPopup $menu $x $y $entry]
+    }
 }
 
 proc msstyles::menubar::create {w menu} {
@@ -81,6 +142,7 @@ proc msstyles::menubar::Post {b} {
         # sees no events meanwhile; msnine (when loaded) watches the
         # mouse in the menu loop and closes the menu when it moves onto
         # another bar item, which is then opened like a native menu bar
+        variable tracking
         set others {}
         set track [expr {[llength [info commands ::msnine::menutrack]] > 0}]
         if {$track} {
@@ -92,45 +154,14 @@ proc msstyles::menubar::Post {b} {
                 lappend boxes $x $y [expr {$x + [winfo width $o]}] \
                     [expr {$y + [winfo height $o]}]
             }
-            # the menus' frames in the menu colours, not the system's
-            # light 3D frame (which shows on dark styles)
-            set bg [$menu cget -background]
-            lassign [winfo rgb $b $bg] r1 g1 b1
-            lassign [winfo rgb $b [$menu cget -foreground]] r2 g2 b2
-            set border [format #%02x%02x%02x {*}[lmap {x y} [list $r1 $r2 $g1 $g2 $b1 $b2] {
-                expr {int(($x * 0.7 + $y * 0.3) / 257)}
-            }]]
-            # separators: the style's separator rows (MENU part 15), a
-            # 1 px line in the border colour otherwise; "separator" (a
-            # list of colours, one per pixel row) overrides both
-            variable separator
-            set sep $separator
-            if {$sep eq ""} {
-                set th [ttk::style theme use]
-                if {[info exists ::msstyles::theme::colors($th)]
-                        && [dict exists $::msstyles::theme::colors($th) menusep]} {
-                    set sep [dict get $::msstyles::theme::colors($th) menusep]
-                }
-            }
-            if {$sep eq ""} { set sep [list $border] }
-            # item height from the style (Vista+), 0 = Tk's own
-            set th [ttk::style theme use]
-            set ih 0
-            if {[info exists ::msstyles::theme::colors($th)]
-                    && [dict exists $::msstyles::theme::colors($th) menuitemh]} {
-                set ih [dict get $::msstyles::theme::colors($th) menuitemh]
-            }
-            set hot {}
-            if {[info exists ::msstyles::theme::colors($th)]
-                    && [dict exists $::msstyles::theme::colors($th) menuhot]} {
-                set hot [dict get $::msstyles::theme::colors($th) menuhot]
-            }
-            msnine::menutrack $boxes $bg $border $sep $ih $hot
+            set tracking 1
+            msnine::menutrack $boxes {*}[TrackArgs $menu]
         }
         try {
             ttk::menubutton::Popdown $b
         } finally {
             set hit [expr {$track ? [msnine::menutrack] : -1}]
+            set tracking 0
         }
         if {[winfo exists $b]} { $b state !pressed }
         if {$hit >= 0} {

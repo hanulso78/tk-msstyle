@@ -167,8 +167,10 @@ proc msstyles::window::auto {{on ""} args} {
     if {[llength $args]} { set autoArgs $args }
     if {$on && !$autoOn} {
         trace add execution toplevel leave msstyles::window::AutoNew
+        trace add execution wm enter msstyles::window::AutoWm
     } elseif {!$on && $autoOn} {
         trace remove execution toplevel leave msstyles::window::AutoNew
+        trace remove execution wm enter msstyles::window::AutoWm
     }
     set autoOn $on
 }
@@ -176,17 +178,38 @@ proc msstyles::window::auto {{on ""} args} {
 proc msstyles::window::AutoNew {cmd code result op} {
     if {$code != 0} return
     set top $result
-    if {![winfo exists $top] || [string match *.__ms* $top]
-            || [winfo class $top] eq "Menu"} return
+    variable autoPending
+    if {![winfo exists $top] || [string match *.__ms* $top]} return
+    # popups: menus, the combobox list, tooltips (by class here; any other
+    # that sets overrideredirect itself is let go in AutoWm)
+    set cls [winfo class $top]
+    if {$cls in {Menu ComboboxPopdown} || [string match -nocase *tooltip* $cls]
+            || [string match -nocase *balloon* $cls]} return
     # only where the style draws something
     if {[Handle] eq ""} return
     if {[catch {wm overrideredirect $top 1}]} return
+    set autoPending($top) 1
     bindtags $top [linsert [bindtags $top] 0 msstylesAuto]
     bind msstylesAuto <Map> {msstyles::window::AutoMap %W}
 }
 
+# A program that sets overrideredirect on its new toplevel draws a popup
+# of its own (drop-down list, tooltip, splash): leave that one alone.
+proc msstyles::window::AutoWm {cmd op} {
+    variable autoPending
+    if {[lindex $cmd 1] ne "overrideredirect" || [llength $cmd] != 4} return
+    set top [lindex $cmd 2]
+    if {![info exists autoPending($top)]} return
+    unset autoPending($top)
+    if {[winfo exists $top]} {
+        bindtags $top [lsearch -all -inline -not -exact [bindtags $top] msstylesAuto]
+    }
+}
+
 proc msstyles::window::AutoMap {top} {
     variable autoArgs
+    variable autoPending
+    unset -nocomplain autoPending($top)
     if {![winfo exists $top] || [winfo toplevel $top] ne $top} return
     bindtags $top [lsearch -all -inline -not -exact [bindtags $top] msstylesAuto]
     if {[info exists ::msstyles::window::W($top,client)]} return

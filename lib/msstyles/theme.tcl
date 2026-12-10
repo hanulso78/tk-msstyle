@@ -68,7 +68,7 @@ proc msstyles::theme::Element {ms elem class part args} {
     set o [dict merge {-map "" -base 0 -which imagefile -sticky nsew
                        -padding "" -truesize "" -count "" -maxheight ""
                        -width "" -height "" -extra "" -natural 1 -prescale ""
-                       -fit "" -transpose 0} $args]
+                       -fit "" -transpose 0 -minpad 0} $args]
     set pi [msstyles::partimage $ms $class $part [dict get $o -which]]
     if {$pi eq "" && [dict get $o -which] eq "imagefile"} {
         set pi [msstyles::partimage $ms $class $part imagefile1]
@@ -157,15 +157,24 @@ proc msstyles::theme::Element {ms elem class part args} {
         # keep the natural size of the original frame (-width/-height
         # replace the image size in ttkImage.c, 8.6 and 9.0)
         set minw $fw
-        if {[dict get $o -width] ne ""} {
-            set minw [expr {max($fw, [dict get $o -width])}]
+        set givenw [dict get $o -width]
+        if {$givenw ne ""} {
+            set minw [expr {max($fw, $givenw)}]
             dict set o -width ""
         }
-        if {![dict get $o -natural]} {
-            # height comes from the content (text fields), not the
-            # bitmap; the width (e.g. the combobox button) stays
+        # -natural 0: the height comes from the content (text fields),
+        # not the bitmap; the width (e.g. the combobox button) stays.
+        # -natural none: neither (toolbuttons, headings, progress bars:
+        # Windows sizes those controls itself and stretches the bitmap,
+        # Plasticaa's 60 px toolbar button made 60 px tall toolbuttons)
+        set nat [dict get $o -natural]
+        if {$nat eq "none" || !$nat} {
             lassign $border bl bt br bb
             set fh [expr {$bt + $bb + 1}]
+            if {$nat eq "none"} {
+                set minw [expr {$bl + $br + 1}]
+                if {$givenw ne ""} { set minw [expr {max($minw, $givenw)}] }
+            }
         }
         if {[dict get $o -prescale] ne ""} {
             set fh [expr {min($fh, [lindex [dict get $o -prescale] 1])}]
@@ -188,6 +197,13 @@ proc msstyles::theme::Element {ms elem class part args} {
         if {$cm ne "" && !$truesize} {
             lassign [concat [msstyles::ints $cm] 0 0 0 0] l r t b
             set pad [list $l $t $r $b]
+        }
+        # -minpad 1: keep the content off the sizing margins too (an
+        # element with no natural size of its own: Plasticaa's toolbar
+        # button has 1 px content margins inside 8 px borders)
+        if {[dict get $o -minpad] && !$truesize && [info exists border]} {
+            if {$pad eq ""} { set pad {0 0 0 0} }
+            set pad [lmap p $pad m $border { expr {max($p, $m)} }]
         }
     }
     if {$pad ne ""} { lappend opts -padding $pad }
@@ -256,7 +272,7 @@ namespace eval msstyles::theme { variable flatElems {
     Button.button Checkbutton.indicator Radiobutton.indicator
     Vertical.Scrollbar.trough Horizontal.Scrollbar.trough
     Horizontal.Progressbar.trough Vertical.Progressbar.trough
-    Notebook.client Treeheading.cell
+    Notebook.client
     Entry.field Spinbox.field Combobox.field Menubutton.border
     Horizontal.Scale.trough Vertical.Scale.trough Labelframe.border
 }}
@@ -264,11 +280,12 @@ proc msstyles::theme::Flatten {elem spec} {
     variable flatColor
     variable flatElems
     if {$flatColor eq "" || $elem ni $flatElems} { return $spec }
+    set color $flatColor
     lmap x $spec {
         if {$x in [image names]} {
             set w [image width $x]; set h [image height $x]
             set n [image create photo -width $w -height $h]
-            $n put $flatColor -to 0 0 $w $h
+            $n put $color -to 0 0 $w $h
             $n copy $x -compositingrule overlay
             set n
         } else { set x }
@@ -393,8 +410,11 @@ proc msstyles::theme::Box {bc fc bs} {
 }
 
 proc msstyles::theme::create {ms args} {
-    set o [dict merge {-name msstyles -parent default -opaque 1} $args]
+    set o [dict merge {-name msstyles -parent default -opaque 1 -face ""} $args]
     variable opaque [expr {!![dict get $o -opaque]}]
+    # -face COLOR: paint the dialog face in another colour (check/: the
+    # pixels that follow it are the ones where the background shows)
+    variable faceOverride [dict get $o -face]
     # ttk elements cannot be redefined or deleted, so loading another
     # style (or colour scheme) creates a fresh theme: msstyles, msstyles2 ...
     set base [dict get $o -name]
@@ -758,6 +778,8 @@ proc msstyles::theme::Settings {ms} {
         set c($k) [msstyles::color [{*}$P sysmetrics "" "" $k $v]]
         if {$c($k) eq ""} { set c($k) [msstyles::color $v] }
     }
+    variable faceOverride
+    if {$faceOverride ne ""} { set c(btnface) $faceOverride }
     set face $c(btnface); set hl $c(highlight); set hlt $c(highlighttext)
     variable opaque
     variable flatColor [expr {$opaque ? $face : ""}]
@@ -816,7 +838,10 @@ proc msstyles::theme::Settings {ms} {
     set glyphKey [GlyphKey $ms scrollbar arrowbtn]
     set glyph {}
     foreach {e base} {uparrow 0 downarrow 4 leftarrow 8 rightarrow 12} {
-        Element $ms $e scrollbar arrowbtn -map thumb -base $base -padding 0
+        # (ScrollbarWidth x ScrollbarHeight, like SM_CXVSCROLL/SM_CYVSCROLL:
+        # Plasticaa's arrow bitmaps are taller)
+        Element $ms $e scrollbar arrowbtn -map thumb -base $base -padding 0 \
+            -fit [list $sw $sh]
         dict set glyph $e {}
         if {$glyphKey ne "" && [Element $ms sbglyph.$e scrollbar arrowbtn \
                 -which $glyphKey -map thumb -base $base -truesize 1]} {
@@ -839,9 +864,12 @@ proc msstyles::theme::Settings {ms} {
 
     # ---- progress bar (Chunk image is tiled -> XP block look)
     # (some themes, e.g. Wine "light", define them as BorderFill instead)
-    foreach {e part pad} {Horizontal.Progressbar.trough bar 1
-                          Vertical.Progressbar.trough barvert 1} {
-        if {![Element $ms $e progress $part]} {
+    # 14 px thick whatever the bitmaps (Windows sizes the control and
+    # stretches them: Capriccio's 26 px chunk made a 26 px bar); the
+    # chunk fills the inside
+    foreach {e part pad thick} {Horizontal.Progressbar.trough bar 1 {-height 14}
+                                Vertical.Progressbar.trough barvert 1 {-width 14}} {
+        if {![Element $ms $e progress $part -natural none {*}$thick]} {
             BorderFill $ms $e progress $part {} 0 $pad
         }
     }
@@ -850,7 +878,7 @@ proc msstyles::theme::Settings {ms} {
     # default -sliderlength, not the few pixels of a Vista chunk image
     foreach {e part len} {Horizontal.Progressbar.pbar chunk {-width 30}
                           Vertical.Progressbar.pbar chunkvert {-height 30}} {
-        if {![Element $ms $e progress $part -padding 0 {*}$len]} {
+        if {![Element $ms $e progress $part -padding 0 -natural none {*}$len]} {
             # a fill has no natural size: give it the usual bar thickness
             BorderFill $ms $e progress $part {} 0 0 14
         }
@@ -879,8 +907,13 @@ proc msstyles::theme::Settings {ms} {
     ttk::style configure TNotebook -tabmargins {2 2 2 0}
 
     # ---- treeview heading
-    if {[Element $ms Treeheading.cell header headeritem -map header]} {
-        ttk::style configure Heading -padding {4 1}
+    if {[Element $ms Treeheading.cell header headeritem -map header -natural none]} {
+        # the text is laid out beside the cell element, not inside it:
+        # keep it off the sizing margins here (Plasticaa: 6 px borders)
+        lassign [concat [msstyles::ints [{*}$P header headeritem "" sizingmargins]] 0 0 0 0] \
+            ml mr mt mb
+        ttk::style configure Heading -padding [list [expr {max(4, $ml)}] [expr {max(1, $mt)}] \
+            [expr {max(4, $mr)}] [expr {max(1, $mb)}]]
     }
     ttk::style configure Treeview -background $win -fieldbackground $win
     ttk::style map Treeview -background [list selected $hl] \
@@ -1058,7 +1091,7 @@ proc msstyles::theme::Settings {ms} {
     }
 
     # ---- toolbutton: Toolbar.Button (normal hot pressed disabled checked hotchecked)
-    if {[Element $ms Toolbutton.border toolbar button -map toolbutton]} {
+    if {[Element $ms Toolbutton.border toolbar button -map toolbutton -natural none -minpad 1]} {
         ttk::style layout Toolbutton {
             Toolbutton.border -sticky nswe -children {
                 Toolbutton.padding -sticky nswe -children {Toolbutton.label -sticky nswe}
