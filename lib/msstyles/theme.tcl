@@ -68,7 +68,7 @@ proc msstyles::theme::Element {ms elem class part args} {
     set o [dict merge {-map "" -base 0 -which imagefile -sticky nsew
                        -padding "" -truesize "" -count "" -maxheight ""
                        -width "" -height "" -extra "" -natural 1 -prescale ""
-                       -fit ""} $args]
+                       -fit "" -transpose 0} $args]
     set pi [msstyles::partimage $ms $class $part [dict get $o -which]]
     if {$pi eq "" && [dict get $o -which] eq "imagefile"} {
         set pi [msstyles::partimage $ms $class $part imagefile1]
@@ -81,12 +81,27 @@ proc msstyles::theme::Element {ms elem class part args} {
     if {[dict get $o -extra] ne ""} {
         set spec [concat [lrange $spec 0 0] [dict get $o -extra] [lrange $spec 1 end]]
     }
+    # -transpose 1: a vertical part drawn from a horizontal bitmap
+    # (X-Port2 uses the same 20x7 slider track for TrackVert): turn it,
+    # sizing margins too, so the trough is the thin bar it is lying down
+    set sm [msstyles::prop $ms $class $part "" sizingmargins]
+    if {[dict get $o -transpose]} {
+        set f0 [lindex $spec 0]
+        if {[image width $f0] > [image height $f0]} {
+            set spec [lmap x $spec {
+                if {$x in [image names]} { Transpose $x } else { set x }
+            }]
+            lassign [concat [msstyles::ints $sm] 0 0 0 0] l r t b
+            set sm [list $t $b $l $r]
+        }
+    }
     # BorderOnly = true: only the frame is drawn, the centre is left to
     # whatever is behind (Vibe's groupbox centre is lighter than the
     # dialog face, so every widget in a labelframe sat on a grey box)
     if {[msstyles::bool [msstyles::prop $ms $class $part "" borderonly false]]} {
         set f0 [lindex $spec 0]
-        set border [Border [msstyles::prop $ms $class $part "" sizingmargins]                         [image width $f0] [image height $f0]]
+        set border [Border $sm \
+                        [image width $f0] [image height $f0]]
         set spec [lmap x $spec {
             if {$x in [image names]} { BorderOnly $x {*}$border } else { set x }
         }]
@@ -98,7 +113,7 @@ proc msstyles::theme::Element {ms elem class part args} {
     if {$mh ne "" && $fh > $mh} {
         # ttk's -height is only a minimum, so shrink the frames themselves:
         # keep the top and bottom sizing margins, drop rows in between
-        lassign [Border [msstyles::prop $ms $class $part "" sizingmargins] $fw $fh] l t r b
+        lassign [Border $sm $fw $fh] l t r b
         set spec [lmap x $spec {
             if {$x in [image names]} { Shrink $x $mh $t $b } else { set x }
         }]
@@ -111,7 +126,7 @@ proc msstyles::theme::Element {ms elem class part args} {
     if {$truesize} {
         lappend opts -sticky [expr {[dict get $o -sticky] eq "nsew" ? "" : [dict get $o -sticky]}]
     } else {
-        set border [Border [msstyles::prop $ms $class $part "" sizingmargins] $fw $fh]
+        set border [Border $sm $fw $fh]
         # -prescale {H NATURAL}: the element is always drawn about H high
         # (notebook tabs: height comes from the font), so really stretch
         # the frames to H instead of tiling a non-uniform centre band
@@ -210,6 +225,8 @@ proc msstyles::theme::Element {ms elem class part args} {
 # there and draw with a plain copy.  Elements drawn over other elements
 # (scrollbar thumbs, arrows, the progress chunk, glyphs, the combobox
 # button) or on other backgrounds (menu bar, toolbars) keep their alpha.
+# So do notebook tabs: the selected one grows over its neighbours, and
+# the face colour in its transparent edges covered them (X-Port2).
 # theme::create -opaque 0 turns this off.
 # msnine: optional C element type that draws 9-slice frames natively
 # (GDI on Windows, XRender on X11), a few times faster than ttk's image
@@ -239,7 +256,7 @@ namespace eval msstyles::theme { variable flatElems {
     Button.button Checkbutton.indicator Radiobutton.indicator
     Vertical.Scrollbar.trough Horizontal.Scrollbar.trough
     Horizontal.Progressbar.trough Vertical.Progressbar.trough
-    Notebook.tab Notebook.client Treeheading.cell
+    Notebook.client Treeheading.cell
     Entry.field Spinbox.field Combobox.field Menubutton.border
     Horizontal.Scale.trough Vertical.Scale.trough Labelframe.border
 }}
@@ -291,12 +308,28 @@ proc msstyles::theme::Expand {img l t r b {min 48} {ex 1} {ey 1}} {
 
 # Copy of IMG cut down to height H: top T rows, middle filler, bottom B rows
 # Copy of IMG with only the border bands (sizing margins), centre clear.
+# IMG mirrored on its diagonal (x <-> y).
+proc msstyles::theme::Transpose {img} {
+    set w [image width $img]
+    set h [image height $img]
+    set n [image create photo -width $h -height $w]
+    for {set y 0} {$y < $h} {incr y} {
+        for {set x 0} {$x < $w} {incr x} {
+            $n put [::format #%02x%02x%02x {*}[$img get $x $y]] -to $y $x
+            if {[$img transparency get $x $y]} { $n transparency set $y $x 1 }
+        }
+    }
+    return $n
+}
+
 proc msstyles::theme::BorderOnly {img l t r b} {
     set w [image width $img]
     set h [image height $img]
     if {$l + $r >= $w || $t + $b >= $h} { return $img }
     set n [image create photo -width $w -height $h]
-    foreach {x0 y0 x1 y1} [list 0 0 $w $t  0 [expr {$h - $b}] $w $h                                0 $t $l [expr {$h - $b}]                                [expr {$w - $r}] $t $w [expr {$h - $b}]] {
+    foreach {x0 y0 x1 y1} [list 0 0 $w $t  0 [expr {$h - $b}] $w $h \
+                               0 $t $l [expr {$h - $b}] \
+                               [expr {$w - $r}] $t $w [expr {$h - $b}]] {
         if {$x1 > $x0 && $y1 > $y0} {
             $n copy $img -from $x0 $y0 $x1 $y1 -to $x0 $y0 -compositingrule set
         }
@@ -765,8 +798,10 @@ proc msstyles::theme::Settings {ms} {
     # ScrollbarWidth, e.g. 30 px in Vibe; Windows stretches them to it)
     set sw [{*}$P sysmetrics "" "" scrollbarwidth 17]
     set sh [{*}$P sysmetrics "" "" scrollbarheight $sw]
-    Element $ms Vertical.Scrollbar.trough scrollbar uppertrackvert -map track -padding 0         -fit [list $sw ""]
-    Element $ms Horizontal.Scrollbar.trough scrollbar uppertrackhorz -map track -padding 0         -fit [list "" $sh]
+    Element $ms Vertical.Scrollbar.trough scrollbar uppertrackvert -map track -padding 0 \
+        -fit [list $sw ""]
+    Element $ms Horizontal.Scrollbar.trough scrollbar uppertrackhorz -map track -padding 0 \
+        -fit [list "" $sh]
     Element $ms Vertical.Scrollbar.thumb scrollbar thumbbtnvert -map thumb -fit [list $sw ""]
     Element $ms Horizontal.Scrollbar.thumb scrollbar thumbbtnhorz -map thumb -fit [list "" $sh]
     # Child elements are named *.thumb / *.uparrow ... so that the stock
@@ -1034,7 +1069,7 @@ proc msstyles::theme::Settings {ms} {
 
     # ---- scale: TrackBar.Track (thin, centred) + pointer thumbs
     if {[Element $ms Horizontal.Scale.trough trackbar track -sticky ew]} {
-        Element $ms Vertical.Scale.trough trackbar trackvert -sticky ns
+        Element $ms Vertical.Scale.trough trackbar trackvert -sticky ns -transpose 1
     } else {
         BorderFill $ms Horizontal.Scale.trough trackbar track
         BorderFill $ms Vertical.Scale.trough trackbar trackvert
