@@ -484,10 +484,17 @@ proc msstyles::window::Font {ms} {
             set fam [font actual TkCaptionFont -family]
             set size [expr {max($size, abs([font actual TkCaptionFont -size]))}]
         }
-        font configure $name -family $fam -size $size \
-            -weight [expr {[string match -nocase *bold* $rest] ? "bold" : "normal"}]
+        set want [list -family $fam -size $size \
+            -weight [expr {[string match -nocase *bold* $rest] ? "bold" : "normal"}]]
     } else {
-        font configure $name {*}[font actual TkCaptionFont]
+        set want [font actual TkCaptionFont]
+    }
+    # only on a change: reconfiguring a font, even to the same values,
+    # re-lays out every widget (and tablelist's scaleutil then sets the
+    # Treeview style again: <<ThemeChanged>>, Redraw, ... for ever)
+    set have [font configure $name]
+    foreach {k v} $want {
+        if {[dict get $have $k] ne $v} { font configure $name {*}$want; break }
     }
     return $name
 }

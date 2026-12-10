@@ -158,7 +158,51 @@ set demo::icons [list [demo::Icon 32] [demo::Icon 16]]
 wm iconphoto . -default {*}$demo::icons
 .mb.v add command -label "Themed title bar" -command {
     msstyles::window::decorate . -icon $demo::icons
+    # sub windows from now on too
+    msstyles::window::auto 1 -icon $demo::icons
     .mb.v entryconfigure "Themed title bar" -state disabled
+}
+.mb.v add separator
+.mb.v add command -label "Dialog..." -underline 0 -command demo::Dialog
+.mb.v add command -label "New window" -underline 0 -command demo::NewWindow
+
+# sub windows: with "Themed title bar" on they are decorated as well
+# (msstyles::window::auto); a transient one is a dialog (close button only)
+proc demo::Dialog {} {
+    set w .dlg
+    if {[winfo exists $w]} { raise $w; return }
+    toplevel $w
+    wm title $w "Options"
+    wm transient $w .
+    wm resizable $w 0 0
+    ttk::frame $w.f -padding 12
+    ttk::checkbutton $w.f.c1 -text "Show toolbar" -variable demo::opt(tb)
+    ttk::checkbutton $w.f.c2 -text "Show status bar" -variable demo::opt(sb)
+    ttk::frame $w.f.b
+    ttk::button $w.f.b.ok -text OK -default active -command [list destroy $w]
+    ttk::button $w.f.b.cancel -text Cancel -command [list destroy $w]
+    pack $w.f.b.ok $w.f.b.cancel -side left -padx 3
+    pack $w.f.c1 $w.f.c2 -anchor w -pady 2
+    pack $w.f.b -pady {10 0}
+    pack $w.f -fill both -expand 1
+    bind $w <Return> [list destroy $w]
+    bind $w <Escape> [list destroy $w]
+    wm geometry $w +[expr {[winfo rootx .] + 80}]+[expr {[winfo rooty .] + 80}]
+}
+
+proc demo::NewWindow {} {
+    variable nwin
+    set w .win[incr nwin]
+    toplevel $w
+    wm title $w "Window $nwin"
+    ttk::frame $w.f -padding 6
+    text $w.f.t -width 40 -height 10 -yscrollcommand [list $w.f.s set]
+    ttk::scrollbar $w.f.s -command [list $w.f.t yview]
+    $w.f.t insert end "A plain toplevel: it has its own taskbar entry,\nminimise and maximise, like the main window.\n"
+    pack $w.f.s -side right -fill y
+    pack $w.f.t -fill both -expand 1
+    pack $w.f -fill both -expand 1
+    wm geometry $w +[expr {[winfo rootx .] + 40 * $nwin}]+[expr {[winfo rooty .] + 40 * $nwin}]
 }
 # themed menu bar instead of the native one (". configure -menu .mb")
 pack [msstyles::menubar::create .bar .mb] -side top -fill x
