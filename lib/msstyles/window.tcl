@@ -160,12 +160,62 @@ proc msstyles::window::Margins {ms name f} {
     return [msstyles::theme::Border $v [image width $f] [image height $f]]
 }
 
+# A frame edge image with its plain bands thinned: some XP-format styles
+# (light) make the edge a 1 px line and 7 px of plain fill, which Windows
+# would draw only a few px wide but reads as a gap at the image's width.
+# In edges over 5 px, runs of 3+ identical lines across the edge become
+# one line.  Returns
+# the image to use (F itself when nothing changes).
+proc msstyles::window::Thin {ms name f} {
+    variable thin
+    if {[msstyles::format $ms] ne "xp" || $name ni {frameleft frameright framebottom}} {
+        return $f
+    }
+    if {[info exists thin($f)] && $thin($f) in [image names]} { return $thin($f) }
+    set w [image width $f]; set h [image height $f]
+    set horiz [expr {$name eq "framebottom"}]
+    set n [expr {$horiz ? $h : $w}]
+    # XP styles' edges are 3-5 px, drawn as designed
+    if {$n <= 5} { set thin($f) $f; return $f }
+    set keep {}
+    set prev ""; set run {}
+    for {set i 0} {$i <= $n} {incr i} {
+        if {$i < $n} {
+            set c [expr {$horiz
+                ? [msstyles::theme::PixelOn $f [expr {$w / 2}] $i #ff00ff]
+                : [msstyles::theme::PixelOn $f $i [expr {$h / 2}] #ff00ff]}]
+        } else { set c " " }
+        if {$c eq $prev} { lappend run $i; continue }
+        if {[llength $run] >= 3} { lappend keep [lindex $run 0] } else { lappend keep {*}$run }
+        set prev $c; set run [list $i]
+    }
+    if {[llength $keep] == $n} { set thin($f) $f; return $f }
+    set t [image create photo -width [expr {$horiz ? $w : [llength $keep]}]         -height [expr {$horiz ? [llength $keep] : $h}]]
+    set j 0
+    foreach i $keep {
+        if {$horiz} {
+            $t copy $f -from 0 $i $w [expr {$i + 1}] -to 0 $j
+        } else {
+            $t copy $f -from $i 0 [expr {$i + 1}] $h -to $j 0
+        }
+        incr j
+    }
+    set thin($f) $t
+    return $t
+}
+
 # Draw part NAME stretched to WxH on canvas C (frame INDEX)
 proc msstyles::window::Paint {top ms c name index ww hh} {
     variable W
     set f [Frame $ms $name $index]
     if {$f eq "" || $ww < 1 || $hh < 1} { return 0 }
     lassign [Margins $ms $name $f] l t r b
+    set t0 $f
+    set f [Thin $ms $name $f]
+    if {$f ne $t0} {
+        # thinned across the edge: scale evenly that way
+        if {$name eq "framebottom"} { set t 0; set b 0 } else { set l 0; set r 0 }
+    }
     # a caption taller than its image (large fonts, high DPI) is stretched
     # evenly: its stretchable rows are often just the keyed-out top edge
     if {$name eq "caption"} { set t 0; set b 0 }
@@ -232,10 +282,13 @@ proc msstyles::window::Redraw {top} {
     set ch [expr {max($ch, round($base * $s))}]
     set cap8 [expr {$vista ? 8 : 1000}]
     set fl [Frame $ms frameleft 0]
+    if {$fl ne ""} { set fl [Thin $ms frameleft $fl] }
     set lw [expr {round(min($cap8, $fl eq "" ? 4 : [image width $fl]) * $s)}]
     set fr [Frame $ms frameright 0]
+    if {$fr ne ""} { set fr [Thin $ms frameright $fr] }
     set rw [expr {round(min($cap8, $fr eq "" ? 4 : [image width $fr]) * $s)}]
     set fb [Frame $ms framebottom 0]
+    if {$fb ne ""} { set fb [Thin $ms framebottom $fb] }
     set bh [expr {round(min($cap8, $fb eq "" ? 4 : [image height $fb]) * $s)}]
     $cap configure -height $ch
     $W($top,left) configure -width $lw
