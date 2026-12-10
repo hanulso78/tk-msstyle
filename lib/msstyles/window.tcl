@@ -501,9 +501,20 @@ proc msstyles::window::Redraw {top} {
             [expr {$iy + [image height $icon]}]]
         set tx [expr {$ix + [image width $icon] + 5}]
     }
+    # the text area: after the icon and before the buttons, and inside
+    # CaptionMargins (left, right) counted from the caption's edges, which
+    # keep the text off decorations drawn into the bitmap (Vibe: 80 and
+    # 119 px).  ContentAlignment places it in there.
+    set cp [Part $ms caption]
+    set m [msstyles::prop $ms window $cp "" captionmargins ""]
+    if {$m eq ""} { set m [msstyles::prop $ms window $cp "" contentmargins ""] }
+    lassign [concat [msstyles::ints $m] 0 0] ml mr
+    set x0 [expr {max($tx, round($ml * $s))}]
+    set x1 [expr {min($x - 4, $cw - round($mr * $s))}]
+    if {$x1 - $x0 < 40} { set x0 $tx; set x1 [expr {$x - 4}] }
     # clip a long title before the buttons
     set font [Font $ms]
-    set room [expr {$x - $tx - 4}]
+    set room [expr {$x1 - $x0}]
     set text [wm title $top]
     if {[font measure $font $text] > $room} {
         set n [string length $text]
@@ -512,7 +523,22 @@ proc msstyles::window::Redraw {top} {
         }
         set text [expr {$n > 0 ? "[string trimright [string range $text 0 $n-1]]..." : ""}]
     }
-    $cap create text $tx [expr {$ch / 2 + 1}] -anchor w \
+    switch -- [string tolower [msstyles::prop $ms window $cp "" contentalignment ""]] {
+        center { set ty [expr {($x0 + $x1) / 2}]; set anchor center }
+        right  { set ty $x1; set anchor e }
+        default { set ty $x0; set anchor w }
+    }
+    set y [expr {$ch / 2 + 1}]
+    # text shadow (TextShadowType None: none; Continuous, a soft glow in
+    # Windows, is drawn as a single offset copy)
+    set sc [msstyles::color [msstyles::prop $ms window $cp "" textshadowcolor ""]]
+    set st [string tolower [msstyles::prop $ms window $cp "" textshadowtype ""]]
+    if {$sc ne "" && $st ne "none"} {
+        lassign [concat [msstyles::ints [msstyles::prop $ms window $cp "" textshadowoffset "1 1"]] 1 1] dx dy
+        $cap create text [expr {$ty + $dx}] [expr {$y + $dy}] -anchor $anchor \
+            -text $text -fill $sc -font $font -tags {title shadow}
+    }
+    $cap create text $ty $y -anchor $anchor \
         -text $text -fill $fg -font $font -tags title
 }
 
