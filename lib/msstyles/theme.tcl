@@ -68,7 +68,7 @@ proc msstyles::theme::Element {ms elem class part args} {
     set o [dict merge {-map "" -base 0 -which imagefile -sticky nsew
                        -padding "" -truesize "" -count "" -maxheight ""
                        -width "" -height "" -extra "" -natural 1 -prescale ""
-                       -fit "" -transpose 0 -minpad 0} $args]
+                       -fit "" -thin "" -transpose 0 -minpad 0} $args]
     set pi [msstyles::partimage $ms $class $part [dict get $o -which]]
     if {$pi eq "" && [dict get $o -which] eq "imagefile"} {
         set pi [msstyles::partimage $ms $class $part imagefile1]
@@ -147,6 +147,24 @@ proc msstyles::theme::Element {ms elem class part args} {
                 }]
                 set fh $ph
             }
+        }
+        # -thin {W H}: at most this thick across a non-stretched axis:
+        # scale the frames down to it (sizing margins kept if they fit),
+        # so the element is drawn that thin and centred in a taller parcel
+        lassign [dict get $o -thin] thw thh
+        if {($thh ne "" && $fh > $thh) || ($thw ne "" && $fw > $thw)} {
+            set nw [expr {$thw ne "" ? min($fw, $thw) : $fw}]
+            set nh [expr {$thh ne "" ? min($fh, $thh) : $fh}]
+            lassign $border bl bt br bb
+            if {$bl + $br >= $nw} { set bl 0; set br 0 }
+            if {$bt + $bb >= $nh} { set bt 0; set bb 0 }
+            set spec [lmap x $spec {
+                if {$x in [image names]} {
+                    msstyles::stretch::Scale9 $x $bl $bt $br $bb $nw $nh
+                } else { set x }
+            }]
+            set fw $nw; set fh $nh
+            set border [list $bl $bt $br $bb]
         }
         # only along axes the element is stretched on: a non-stretched
         # axis is drawn at the real image size
@@ -1019,11 +1037,17 @@ proc msstyles::theme::Settings {ms} {
     # ---- treeview heading
     if {[Element $ms Treeheading.cell header headeritem -map header -natural none]} {
         # the text is laid out beside the cell element, not inside it:
-        # keep it off the sizing margins here (Plasticaa: 6 px borders)
+        # keep it off the left and right sizing margins here (Plasticaa:
+        # 6 px borders).  Not off the top and bottom ones: Windows sizes
+        # a header by its font and squeezes the bitmap into it, with the
+        # text inside the content margins.  Vista's 9/14 px margins made
+        # 44 px headings, Flow's 29/0 put the text under a 49 px cell.
         lassign [concat [msstyles::ints [{*}$P header headeritem "" sizingmargins]] 0 0 0 0] \
-            ml mr mt mb
-        ttk::style configure Heading -padding [list [expr {max(4, $ml)}] [expr {max(1, $mt)}] \
-            [expr {max(4, $mr)}] [expr {max(1, $mb)}]]
+            ml mr
+        lassign [concat [msstyles::ints [{*}$P header headeritem "" contentmargins]] 0 0 0 0] \
+            - - ct cb
+        ttk::style configure Heading -padding [list [expr {max(4, $ml)}] [expr {max(2, $ct)}] \
+            [expr {max(4, $mr)}] [expr {max(2, $cb)}]]
     }
     ttk::style configure Treeview -background $win -fieldbackground $win
     ttk::style map Treeview -background [list selected $hl] \
@@ -1224,8 +1248,11 @@ proc msstyles::theme::Settings {ms} {
     }
 
     # ---- scale: TrackBar.Track (thin, centred) + pointer thumbs
-    if {[Element $ms Horizontal.Scale.trough trackbar track -sticky ew]} {
-        Element $ms Vertical.Scale.trough trackbar trackvert -sticky ns -transpose 1
+    # Windows draws the track into a channel a few pixels thick whatever
+    # the bitmap: True and MX5 reuse their 23 px progress track for it,
+    # Plasticaa has a 19 px one, which made a wide bar under a small thumb
+    if {[Element $ms Horizontal.Scale.trough trackbar track -sticky ew -thin {"" 6}]} {
+        Element $ms Vertical.Scale.trough trackbar trackvert -sticky ns -transpose 1 -thin {6 ""}
     } else {
         BorderFill $ms Horizontal.Scale.trough trackbar track
         BorderFill $ms Vertical.Scale.trough trackbar trackvert
