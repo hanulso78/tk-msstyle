@@ -25,10 +25,6 @@ tk-msstyle reads a `.msstyles` file — Luna, Royale, Zune, Windows 7, Windows 1
 |---|---|---|
 | ![Vista Aero](docs/screenshots/demo_vista_aero.png) | ![SH-Dark](docs/screenshots/demo_shdark.png) | ![gray7](docs/screenshots/demo_gray7.png) |
 
-| tablelist | tktreectrl | tktreectrl in the demo |
-|---|---|---|
-| ![tablelist](docs/screenshots/example_tablelist.png) | ![treectrl](docs/screenshots/example_treectrl.png) | ![demo treectrl](docs/screenshots/demo_luna_treectrl.png) |
-
 ### Themed title bar and menu bar
 
 | Luna | Windows 7 | SH-Dark |
