@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tkmsstyles"
+version = "0.1"
+description = "tkinter binding for tk-msstyle: Windows visual styles (.msstyles) as ttk themes"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.8"
+
+[project.urls]
+Homepage = "https://github.com/hanulso78/tk-msstyle"
+
+[tool.setuptools]
+packages = ["tkmsstyles"]

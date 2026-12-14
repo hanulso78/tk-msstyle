@@ -914,9 +914,12 @@ proc msstyles::theme::Settings {ms} {
     set font [Font $ms]
     set menum [MenuMetrics $ms]
 
-    ttk::style configure . -background $face -foreground $fg \
+    # fresh string objects: $face is also used as a list elsewhere, and
+    # "ttk::style lookup" would hand that list back; tkinter turns it into
+    # a tuple, so root.configure(background=style.lookup(...)) failed
+    ttk::style configure . {*}[lmap v [list -background $face -foreground $fg \
         -font $font -selectbackground $hl -selectforeground $hlt \
-        -fieldbackground $win -troughcolor $face -insertcolor $wfg
+        -fieldbackground $win -troughcolor $face -insertcolor $wfg] {string range $v 0 end}]
     ttk::style map . -foreground [list disabled $gray]
 
     # ---- push button

@@ -244,6 +244,21 @@ The library is optional. On other platforms, or with `MSSTYLES_NATIVE=0` in the 
 
 To rebuild: `native/build.sh` (MSYS2 mingw64 on Windows, gcc with the libX11/libXrender headers on Linux; see the script for the Tk header paths).
 
+### Python (tkinter)
+
+`python/tkmsstyles` is a tkinter binding: it loads this Tcl package into the interpreter of a tkinter root and wraps the commands above. See [python/README.md](python/README.md); `python/example.py` and `python/demo.py` are the two Tcl examples written with tkinter.
+
+```python
+import tkinter as tk
+from tkinter import ttk
+import tkmsstyles
+
+root = tk.Tk()
+tkmsstyles.Style(root, "luna.msstyles").use()
+ttk.Button(root, text="Hello").pack(padx=20, pady=20)
+root.mainloop()
+```
+
 ## Limitations
 
 * Decorated windows don't get Windows' snap layouts or Aero Snap.
