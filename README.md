@@ -15,7 +15,7 @@ tk-msstyle reads a `.msstyles` file — Luna, Royale, Zune, Windows 7, Windows 1
 
 ## Screenshots
 
-The demo with the themed title bar (View → Themed title bar):
+`demo.tcl` (window contents; the themed title bar is shown below):
 
 | Luna (XP) | Royale (XP) | Windows 7 |
 |---|---|---|
@@ -129,6 +129,12 @@ tkmsstyles.menubar(client, menu).pack(side="top", fill="x")
 ```
 
 The Tcl library is found in the source tree; elsewhere copy `lib/msstyles` to `tkmsstyles/lib/msstyles` or set `TKMSSTYLES_LIB`. [python/README.md](python/README.md) lists every function and the Tcl command it calls.
+
+`python/demo.py`:
+
+| Windows 10 | Zune | Aero 11 Vista |
+|---|---|---|
+| ![Python demo, Windows 10](docs/screenshots/python_windows_10.png) | ![Python demo, Zune](docs/screenshots/python_zune.png) | ![Python demo, Aero 11 Vista](docs/screenshots/python_aero11_vista.png) |
 
 ## Style files
 
