@@ -7,6 +7,7 @@ tk-msstyle reads a `.msstyles` file — Luna, Royale, Zune, Windows 7, Windows 1
 * Pure Tcl: nothing to compile. Works on Windows and Linux.
 * Optional small native library (included for Windows and Linux x86-64) that draws frames a few times faster.
 * Tcl/Tk 8.6 and 9.0.
+* Python: a tkinter binding is included (`python/tkmsstyles`).
 * XP styles and Vista / 7 / 10 / 11 styles.
 * Classic Tk widgets, [tablelist](https://www.nemethi.de/) and [tktreectrl](https://github.com/tcltk-depot/tktreectrl) follow the theme too.
 * Optional themed menu bar and title bar / window frame.
@@ -99,6 +100,36 @@ msstyles::schemes $ms                           ;# normalblue normalhomestead ..
 set ms [msstyles::open luna.msstyles -scheme normalhomestead]
 ```
 
+## Python (tkinter)
+
+`python/tkmsstyles` is a tkinter binding: it loads this Tcl package into the Tcl interpreter of a tkinter root and wraps its commands, so it works with the Tk your Python comes with (8.6 or 9.0). Nothing else to install.
+
+```sh
+pip install -e python          # or put python/ on sys.path
+```
+
+```python
+import tkinter as tk
+from tkinter import ttk
+import tkmsstyles
+
+root = tk.Tk()
+style = tkmsstyles.Style(root, "luna.msstyles")   # scheme="normalhomestead" for XP colour schemes
+style.use()                                       # create the theme, switch to it, classic widgets too
+
+ttk.Button(root, text="Hello").pack(padx=20, pady=20)
+root.mainloop()
+```
+
+Menu bar and title bar:
+
+```python
+client = tkmsstyles.decorate(root)                 # widgets go into this frame
+tkmsstyles.menubar(client, menu).pack(side="top", fill="x")
+```
+
+The Tcl library is found in the source tree; elsewhere copy `lib/msstyles` to `tkmsstyles/lib/msstyles` or set `TKMSSTYLES_LIB`. [python/README.md](python/README.md) lists every function and the Tcl command it calls.
+
 ## Style files
 
 `testdata/` holds the 42 styles used for testing (Luna, Royale, Zune, Windows 7 / 10 / 11, Vista Aero, SH-Dark, Aero ports, Plasticaa, Vibe, X-Port2, Flow, True, MX5 and more). Windows also ships some in `C:\Windows\Resources\Themes`, and many more are shared online, for example:
@@ -120,6 +151,9 @@ wish viewer.tcl path/to/style.msstyles   # browse the images inside a style
 wish example.tcl path/to/style.msstyles  # the shortest example
 wish examples/tablelist.tcl
 wish examples/treectrl.tcl
+
+python python/demo.py                    # demo.tcl and example.tcl written with tkinter
+python python/example.py path/to/style.msstyles
 ```
 
 ## Commands
@@ -243,21 +277,6 @@ Demo window, one resize step (Tk 8.6):
 The library is optional. On other platforms, or with `MSSTYLES_NATIVE=0` in the environment, everything works the same in Tcl. `msstyles::theme::native` tells which is in use. With it, resizing a window and switching themes is about 2–4 times faster on Windows; on Linux the gain is smaller (X11 already draws images quickly). Frames are always stretched then, so `msstyles::stretch::enable 0` has no effect.
 
 To rebuild: `native/build.sh` (MSYS2 mingw64 on Windows, gcc with the libX11/libXrender headers on Linux; see the script for the Tk header paths).
-
-### Python (tkinter)
-
-`python/tkmsstyles` is a tkinter binding: it loads this Tcl package into the interpreter of a tkinter root and wraps the commands above. See [python/README.md](python/README.md); `python/example.py` and `python/demo.py` are the two Tcl examples written with tkinter.
-
-```python
-import tkinter as tk
-from tkinter import ttk
-import tkmsstyles
-
-root = tk.Tk()
-tkmsstyles.Style(root, "luna.msstyles").use()
-ttk.Button(root, text="Hello").pack(padx=20, pady=20)
-root.mainloop()
-```
 
 ## Limitations
 
