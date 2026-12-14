@@ -101,7 +101,7 @@ set ms [msstyles::open luna.msstyles -scheme normalhomestead]
 
 ## Style files
 
-`testdata/` holds the 29 styles used for testing (Luna, Royale, Zune, Windows 7 / 10 / 11, Vista Aero, SH-Dark, Aero ports, Plasticaa, Vibe, X-Port2 and more). Windows also ships some in `C:\Windows\Resources\Themes`, and many more are shared online, for example:
+`testdata/` holds the 42 styles used for testing (Luna, Royale, Zune, Windows 7 / 10 / 11, Vista Aero, SH-Dark, Aero ports, Plasticaa, Vibe, X-Port2, Flow, True, MX5 and more). Windows also ships some in `C:\Windows\Resources\Themes`, and many more are shared online, for example:
 
 * [listumps/wine_themes](https://github.com/listumps/wine_themes)
 * [abart27/MsstylesArchive](https://github.com/abart27/MsstylesArchive)
